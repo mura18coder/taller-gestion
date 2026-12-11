@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/supabase/auth";
 import {
+  buildAdminTelegramAlert,
   buildTelegramMessage,
   buildTelegramUrl,
   sendTelegramWithDedupe,
 } from "@/lib/telegram";
+import {
+  isGoogleCalendarConfigured,
+  syncRepairOrderCalendarEvent,
+} from "@/lib/google-calendar";
 import type { IntakeChecklist, RepairWorkStatus } from "@/types/database";
 
 interface UpdateRepairOrderBody {
@@ -102,21 +107,46 @@ export async function PATCH(
     );
   }
 
+  if (isGoogleCalendarConfigured() && order.promised_date && order.customer) {
+    const cal = await syncRepairOrderCalendarEvent(
+      {
+        id: order.id,
+        order_number: order.order_number,
+        brand: order.brand,
+        model: order.model,
+        reported_issue: order.reported_issue,
+        promised_date: order.promised_date,
+        saldo_pendiente: Number(order.saldo_pendiente),
+        google_calendar_event_id: order.google_calendar_event_id,
+      },
+      order.customer
+    );
+    if (cal.eventId && cal.eventId !== order.google_calendar_event_id) {
+      await supabase
+        .from("repair_orders")
+        .update({ google_calendar_event_id: cal.eventId })
+        .eq("id", order.id);
+    }
+  }
+
   let telegramFallbackUrl: string | null = null;
   let telegramStatus: "sent" | "skipped" | "failed" | null = null;
 
   if (body.notify_telegram_ready && order.customer) {
-    const message = buildTelegramMessage("repair_ready", {
+    const msgContext = {
       customerName: order.customer.full_name,
+      customerPhone: order.customer.phone,
       orderNumber: order.order_number,
       deviceLabel: `${order.brand} ${order.model}`,
       amount: Number(order.saldo_pendiente),
-    });
+    };
+    const customerMessage = buildTelegramMessage("repair_ready", msgContext);
+    const adminMessage = buildAdminTelegramAlert("repair_ready", msgContext);
 
     telegramFallbackUrl = buildTelegramUrl({
       username: order.customer.telegram_username,
       phone: order.customer.phone,
-      message,
+      message: customerMessage,
     });
 
     const today = new Date().toISOString().slice(0, 10);
@@ -129,7 +159,8 @@ export async function PATCH(
       phone: order.customer.phone,
       eventType: "repair_ready",
       dedupeKey: `telegram_bot:repair:${order.id}:ready:${today}`,
-      message,
+      message: adminMessage,
+      customerMessage,
     });
     telegramStatus = tgRes.status;
   }

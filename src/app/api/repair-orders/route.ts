@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/supabase/auth";
 import {
+  isGoogleCalendarConfigured,
+  syncRepairOrderCalendarEvent,
+} from "@/lib/google-calendar";
+import {
   DEFAULT_INTAKE_CHECKLIST,
   type IntakeChecklist,
   type PaymentMethod,
@@ -116,6 +120,29 @@ export async function POST(req: NextRequest) {
       { error: insertError?.message ?? "No se pudo crear la orden." },
       { status: 500 }
     );
+  }
+
+  // Sincronizar fecha estimada de entrega con Google Calendar si fue indicada
+  if (isGoogleCalendarConfigured() && order.promised_date && order.customer) {
+    const cal = await syncRepairOrderCalendarEvent(
+      {
+        id: order.id,
+        order_number: order.order_number,
+        brand: order.brand,
+        model: order.model,
+        reported_issue: order.reported_issue,
+        promised_date: order.promised_date,
+        saldo_pendiente: Number(order.saldo_pendiente),
+        google_calendar_event_id: order.google_calendar_event_id,
+      },
+      order.customer
+    );
+    if (cal.eventId) {
+      await supabase
+        .from("repair_orders")
+        .update({ google_calendar_event_id: cal.eventId })
+        .eq("id", order.id);
+    }
   }
 
   // Si el cliente dejó un abono inicial al ingresar el equipo, lo registramos en payments;

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/supabase/auth";
 import {
+  buildAdminTelegramAlert,
   buildTelegramMessage,
   buildTelegramUrl,
   sendTelegramWithDedupe,
@@ -79,8 +80,9 @@ export async function PATCH(
   let telegramFallbackUrl: string | null = null;
 
   if (sub.customer) {
-    const message = buildTelegramMessage(eventType, {
+    const msgContext = {
       customerName: sub.customer.full_name,
+      customerPhone: sub.customer.phone,
       systemName: sub.system_name,
       amount:
         Number(sub.saldo_pendiente) > 0
@@ -88,12 +90,14 @@ export async function PATCH(
           : Number(sub.monthly_amount),
       dueDate: sub.next_due_date,
       pendingPeriods: Math.max(sub.periodos_pendientes, 1),
-    });
+    };
+    const customerMessage = buildTelegramMessage(eventType, msgContext);
+    const adminMessage = buildAdminTelegramAlert(eventType, msgContext);
 
     telegramFallbackUrl = buildTelegramUrl({
       username: sub.customer.telegram_username,
       phone: sub.customer.phone,
-      message,
+      message: customerMessage,
     });
 
     if (body.notify_telegram) {
@@ -107,7 +111,8 @@ export async function PATCH(
         phone: sub.customer.phone,
         eventType,
         dedupeKey: `telegram_bot:sub:${sub.id}:manual_${body.action}:${today}`,
-        message,
+        message: adminMessage,
+        customerMessage,
       });
     }
   }

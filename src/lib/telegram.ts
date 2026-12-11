@@ -10,6 +10,7 @@ export type TelegramEventType =
 
 export interface TelegramMessageContext {
   customerName: string;
+  customerPhone?: string;
   businessName?: string;
   currency?: string;
   // Para reparaciones
@@ -44,7 +45,10 @@ export interface NotifyTelegramAndLogParams {
   phone?: string | null;
   eventType: TelegramEventType;
   dedupeKey: string;
+  /** Mensaje dirigido al administrador (se envía a tu bot de Telegram) */
   message: string;
+  /** Mensaje opcional prearmado para el cliente al abrir el enlace manual t.me */
+  customerMessage?: string;
   repairOrderId?: string | null;
   subscriptionId?: string | null;
   parseMode?: "HTML" | "MarkdownV2";
@@ -134,6 +138,77 @@ export function buildTelegramMessage(
 
     case "subscription_reactivated":
       return `Hola ${ctx.customerName}, confirmamos la recepción de su pago en ${business}. Su sistema "${ctx.systemName ?? "Software"}" ha sido REACTIVADO exitosamente. Próxima fecha de vencimiento: ${ctx.dueDate ?? ""}. ¡Gracias por su preferencia!`;
+  }
+}
+
+/**
+ * Construye alertas internas en español dirigidas AL ADMINISTRADOR del taller
+ * (enviadas directamente a tu chat de Telegram mediante @ReporteTallerGestionBot).
+ */
+export function buildAdminTelegramAlert(
+  eventType: TelegramEventType,
+  ctx: TelegramMessageContext
+): string {
+  const currency =
+    ctx.currency ??
+    process.env.NEXT_PUBLIC_DEFAULT_CURRENCY ??
+    process.env.DEFAULT_CURRENCY ??
+    "USD";
+  const phoneLine = ctx.customerPhone ? `\n📞 Tel: ${ctx.customerPhone}` : "";
+
+  switch (eventType) {
+    case "repair_ready":
+      return [
+        `🔧 EQUIPO LISTO PARA ENTREGA`,
+        `👤 Cliente: ${ctx.customerName}${phoneLine}`,
+        `📱 Equipo: ${ctx.deviceLabel ?? "Equipo"} (Orden #${ctx.orderNumber ?? ""})`,
+        ctx.amount && ctx.amount > 0
+          ? `💰 Saldo pendiente al retirar: ${formatMoney(ctx.amount, currency)}`
+          : `✅ Orden totalmente cancelada.`,
+      ].join("\n");
+
+    case "payment_reminder":
+      return [
+        `💳 RECORDATORIO DE COBRO`,
+        `👤 Cliente: ${ctx.customerName}${phoneLine}`,
+        `💰 Saldo pendiente: ${formatMoney(ctx.amount, currency)}`,
+      ].join("\n");
+
+    case "subscription_due_soon":
+      return [
+        `🔔 PRÓXIMO VENCIMIENTO (SOPORTE / MENSUALIDAD)`,
+        `👤 Cliente: ${ctx.customerName}${phoneLine}`,
+        `💻 Sistema: ${ctx.systemName ?? "Software"}`,
+        `📅 Vence el: ${ctx.dueDate ?? "próximamente"}`,
+        `💰 Monto: ${formatMoney(ctx.amount, currency)}`,
+      ].join("\n");
+
+    case "subscription_past_due":
+      return [
+        `⚠️ MENSUALIDAD / SOPORTE VENCIDO (EN GRACIA)`,
+        `👤 Cliente: ${ctx.customerName}${phoneLine}`,
+        `💻 Sistema: ${ctx.systemName ?? "Software"}`,
+        `📅 Venció el: ${ctx.dueDate ?? ""}`,
+        `⏳ Fecha límite de corte: ${ctx.cutoffDate ?? "pronto"}`,
+        `💰 Deuda: ${formatMoney(ctx.amount, currency)} (${ctx.pendingPeriods ?? 1} periodo(s))`,
+      ].join("\n");
+
+    case "subscription_suspended":
+      return [
+        `🔴 SERVICIO SUSPENDIDO POR MORA`,
+        `👤 Cliente: ${ctx.customerName}${phoneLine}`,
+        `💻 Sistema: ${ctx.systemName ?? "Software"}`,
+        `💰 Saldo vencido: ${formatMoney(ctx.amount, currency)} (${ctx.pendingPeriods ?? 1} periodo(s))`,
+        `🔒 /api/license/status ya devuelve active: false.`,
+      ].join("\n");
+
+    case "subscription_reactivated":
+      return [
+        `✅ PAGO RECIBIDO / SERVICIO REACTIVADO`,
+        `👤 Cliente: ${ctx.customerName}${phoneLine}`,
+        `💻 Sistema: ${ctx.systemName ?? "Software"}`,
+        `📅 Próximo vencimiento: ${ctx.dueDate ?? ""}`,
+      ].join("\n");
   }
 }
 
@@ -251,9 +326,9 @@ export async function sendTelegramBotMessage(
 }
 
 /**
- * Envía una notificación por Telegram Bot API con protección anti-duplicados en `notification_logs`.
- * Si el cliente aún no tiene `telegram_chat_id`, opcionalmente usa `TELEGRAM_DEFAULT_CHAT_ID`
- * (ej. chat/grupo interno del taller) o deja registrado el enlace manual `https://t.me/...`.
+ * Envía una notificación automática AL ADMINISTRADOR por Telegram Bot API
+ * con protección anti-duplicados en `notification_logs`.
+ * Incluye el enlace manual `https://t.me/...` por si deseas escribirle al cliente.
  */
 export async function sendTelegramWithDedupe(
   params: NotifyTelegramAndLogParams
@@ -266,13 +341,15 @@ export async function sendTelegramWithDedupe(
   const fallbackUrl = buildTelegramUrl({
     username: params.username,
     phone: params.phone,
-    message: params.message,
+    message: params.customerMessage ?? params.message,
   });
 
-  const targetChatId =
-    params.chatId?.trim() || process.env.TELEGRAM_DEFAULT_CHAT_ID?.trim() || "";
-  const routedToDefaultChat =
-    !params.chatId?.trim() && Boolean(process.env.TELEGRAM_DEFAULT_CHAT_ID?.trim());
+  // Los recordatorios automáticos del bot siempre se envían al administrador
+  const adminChatId =
+    process.env.TELEGRAM_ADMIN_CHAT_ID?.trim() ||
+    process.env.TELEGRAM_DEFAULT_CHAT_ID?.trim() ||
+    params.chatId?.trim() ||
+    "";
 
   // 1. Verificar si ya fue enviado para el mismo evento/día
   const { data: existing } = await params.supabase
@@ -286,13 +363,14 @@ export async function sendTelegramWithDedupe(
     return { status: "skipped", fallbackUrl };
   }
 
-  // 2. Enviar por Telegram Bot API
-  const textToSend = routedToDefaultChat
-    ? `[Aviso automático · Sin chat_id directo]\n${params.message}\n\nContacto directo: ${fallbackUrl}`
-    : params.message;
+  // 2. Enviar alerta al administrador por Telegram Bot API
+  const textToSend =
+    params.phone || params.username
+      ? `${params.message}\n\n📲 Escribir al cliente: ${fallbackUrl}`
+      : params.message;
 
   const result = await sendTelegramBotMessage({
-    chatId: targetChatId,
+    chatId: adminChatId,
     message: textToSend,
     parseMode: params.parseMode,
   });
@@ -305,18 +383,14 @@ export async function sendTelegramWithDedupe(
     channel: "telegram_bot",
     event_type: params.eventType,
     dedupe_key: params.dedupeKey,
-    recipient:
-      targetChatId ||
-      normalizeTelegramUsername(params.username) ||
-      params.phone ||
-      "sin_destino",
+    recipient: adminChatId || "admin_sin_chat_id",
     message_body: textToSend,
     status: result.ok ? "sent" : "failed",
     provider_message_id: result.providerMessageId ?? null,
     error_message: result.error ?? null,
     metadata: {
       ...(params.metadata ?? {}),
-      routed_to_default_chat: routedToDefaultChat,
+      sent_to_admin: true,
       fallback_telegram_url: fallbackUrl,
     },
   });

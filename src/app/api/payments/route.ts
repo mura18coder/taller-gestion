@@ -5,6 +5,7 @@ import {
   syncSubscriptionCalendarEvents,
 } from "@/lib/google-calendar";
 import {
+  buildAdminTelegramAlert,
   buildTelegramMessage,
   sendTelegramWithDedupe,
 } from "@/lib/telegram";
@@ -147,19 +148,15 @@ export async function POST(req: NextRequest) {
           .eq("id", sub.id);
       }
 
-      if (
-        body.notify_telegram &&
-        sub.status === "active" &&
-        (sub.customer.telegram_chat_id ||
-          process.env.TELEGRAM_DEFAULT_CHAT_ID ||
-          sub.customer.telegram_username ||
-          sub.customer.phone)
-      ) {
-        const msg = buildTelegramMessage("subscription_reactivated", {
+      if (body.notify_telegram && sub.status === "active") {
+        const msgContext = {
           customerName: sub.customer.full_name,
+          customerPhone: sub.customer.phone,
           systemName: sub.system_name,
           dueDate: sub.next_due_date,
-        });
+        };
+        const adminMsg = buildAdminTelegramAlert("subscription_reactivated", msgContext);
+        const customerMsg = buildTelegramMessage("subscription_reactivated", msgContext);
 
         await sendTelegramWithDedupe({
           supabase,
@@ -170,7 +167,8 @@ export async function POST(req: NextRequest) {
           phone: sub.customer.phone,
           eventType: "subscription_reactivated",
           dedupeKey: `telegram_bot:payment:${payment.id}:reactivated`,
-          message: msg,
+          message: adminMsg,
+          customerMessage: customerMsg,
         });
       }
     }

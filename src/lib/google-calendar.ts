@@ -234,13 +234,15 @@ export async function syncSubscriptionCalendarEvents(
 
   const reminderRes = await upsertCalendarEvent({
     eventId: subscription.google_calendar_reminder_event_id,
-    summary: `[Recordatorio Cobro] ${subscription.system_name} - ${customer.full_name}`,
+    summary: `[Recordatorio 3d] Soporte/Mensualidad: ${subscription.system_name} - ${customer.full_name}`,
     description: [
+      `RECORDATORIO PREVIO DE VENCIMIENTO (3 DÍAS ANTES)`,
       `Cliente: ${customer.full_name}`,
       `Teléfono: ${customer.phone}`,
-      `Sistema: ${subscription.system_name}`,
-      `Monto mensual: ${currency} ${subscription.monthly_amount.toFixed(2)}`,
+      `Sistema / Soporte: ${subscription.system_name}`,
+      `Monto: ${currency} ${subscription.monthly_amount.toFixed(2)}`,
       `Fecha de vencimiento: ${subscription.next_due_date}`,
+      `Fecha límite de corte (+${subscription.grace_days}d gracia): ${cutoffDate}`,
       `Estado actual: ${subscription.status}`,
     ].join("\n"),
     date: reminderDate,
@@ -260,23 +262,25 @@ export async function syncSubscriptionCalendarEvents(
 
   const dueRes = await upsertCalendarEvent({
     eventId: subscription.google_calendar_due_event_id,
-    summary: `[Corte / Vencimiento] ${subscription.system_name} - ${customer.full_name}`,
+    summary: `[VENCE HOY] Soporte/Mensualidad: ${subscription.system_name} - ${customer.full_name}`,
     description: [
-      `ALERTA DE VENCIMIENTO / POSIBLE CORTE DE SERVICIO`,
+      `VENCIMIENTO DE MENSUALIDAD / SOPORTE`,
       `Cliente: ${customer.full_name}`,
       `Teléfono: ${customer.phone}`,
-      `Sistema: ${subscription.system_name}`,
-      `Vencimiento base: ${subscription.next_due_date} (+ ${subscription.grace_days} días de gracia)`,
+      `Sistema / Soporte: ${subscription.system_name}`,
+      `Vencimiento: ${subscription.next_due_date}`,
+      `Corte automático tras gracia (+${subscription.grace_days} días): ${cutoffDate}`,
       `Monto: ${currency} ${subscription.monthly_amount.toFixed(2)}`,
+      `Estado actual: ${subscription.status}`,
     ].join("\n"),
-    date: cutoffDate,
-    startTime: "10:00",
-    endTime: "10:30",
-    colorId: "11", // Rojo (corte/urgente)
+    date: subscription.next_due_date,
+    startTime: "09:00",
+    endTime: "09:30",
+    colorId: "11", // Rojo (vencimiento)
     extendedProperties: {
       subscriptionId: subscription.id,
       customerId: customer.id,
-      kind: "subscription_cutoff",
+      kind: "subscription_due",
     },
   });
 
@@ -289,5 +293,53 @@ export async function syncSubscriptionCalendarEvents(
       reminderRes.eventId ?? subscription.google_calendar_reminder_event_id ?? null,
     dueEventId: dueRes.eventId ?? subscription.google_calendar_due_event_id ?? null,
     errors,
+  };
+}
+
+/**
+ * Sincroniza la fecha estimada de entrega de una orden de reparación en Google Calendar.
+ */
+export async function syncRepairOrderCalendarEvent(
+  order: {
+    id: string;
+    order_number: number;
+    brand: string;
+    model: string;
+    reported_issue: string;
+    promised_date: string;
+    saldo_pendiente: number;
+    google_calendar_event_id?: string | null;
+  },
+  customer: SubscriptionCalendarCustomer
+): Promise<{ eventId: string | null; error?: string }> {
+  const currency = process.env.DEFAULT_CURRENCY ?? "USD";
+  const dateOnly = order.promised_date.slice(0, 10);
+
+  const res = await upsertCalendarEvent({
+    eventId: order.google_calendar_event_id,
+    summary: `[Entrega Taller #${order.order_number}] ${order.brand} ${order.model} - ${customer.full_name}`,
+    description: [
+      `ENTREGA ESTIMADA DE REPARACIÓN`,
+      `Orden: #${order.order_number}`,
+      `Cliente: ${customer.full_name}`,
+      `Teléfono: ${customer.phone}`,
+      `Equipo: ${order.brand} ${order.model}`,
+      `Falla: ${order.reported_issue}`,
+      `Saldo pendiente: ${currency} ${Number(order.saldo_pendiente).toFixed(2)}`,
+    ].join("\n"),
+    date: dateOnly,
+    startTime: "10:00",
+    endTime: "10:30",
+    colorId: "9", // Azul (taller)
+    extendedProperties: {
+      repairOrderId: order.id,
+      customerId: customer.id,
+      kind: "repair_delivery",
+    },
+  });
+
+  return {
+    eventId: res.eventId ?? order.google_calendar_event_id ?? null,
+    error: res.ok ? undefined : res.error,
   };
 }

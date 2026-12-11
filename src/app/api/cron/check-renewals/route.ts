@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import {
+  buildAdminTelegramAlert,
   buildTelegramMessage,
   sendTelegramWithDedupe,
   type TelegramEventType,
@@ -251,24 +252,19 @@ export async function GET(req: NextRequest) {
         report.updated += 1;
       }
 
-      // 5. Enviar notificación por Telegram con deduplicación
-      if (
-        alertEvent &&
-        dedupeKey &&
-        sub.customer &&
-        (sub.customer.telegram_chat_id ||
-          process.env.TELEGRAM_DEFAULT_CHAT_ID ||
-          sub.customer.telegram_username ||
-          sub.customer.phone)
-      ) {
-        const message = buildTelegramMessage(alertEvent, {
+      // 5. Enviar recordatorio al administrador por Telegram con deduplicación
+      if (alertEvent && dedupeKey && sub.customer) {
+        const msgContext = {
           customerName: sub.customer.full_name,
+          customerPhone: sub.customer.phone,
           systemName: sub.system_name,
           amount: nextSaldo > 0 ? nextSaldo : Number(sub.monthly_amount),
           dueDate: sub.next_due_date,
           cutoffDate,
           pendingPeriods: Math.max(nextPeriodos, 1),
-        });
+        };
+        const adminMessage = buildAdminTelegramAlert(alertEvent, msgContext);
+        const customerMessage = buildTelegramMessage(alertEvent, msgContext);
 
         const tgResult = await sendTelegramWithDedupe({
           supabase,
@@ -279,7 +275,8 @@ export async function GET(req: NextRequest) {
           phone: sub.customer.phone,
           eventType: alertEvent,
           dedupeKey,
-          message,
+          message: adminMessage,
+          customerMessage,
           metadata: {
             next_due_date: sub.next_due_date,
             status: nextStatus,
