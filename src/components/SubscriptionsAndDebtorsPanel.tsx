@@ -3,10 +3,10 @@
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { buildTelegramMessage, buildTelegramUrl } from "@/lib/telegram";
+import { SubscriptionPaymentModal } from "@/components/SubscriptionPaymentModal";
 import type {
   DebtorSummary,
   LicenseStatusResponse,
-  PaymentMethod,
   SoftwareSubscription,
   SubscriptionStatus,
 } from "@/types/database";
@@ -60,17 +60,8 @@ export function SubscriptionsAndDebtorsPanel({
     telegramUrl?: string | null;
   } | null>(null);
 
-  // Modal de abono rápido
-  const [paymentModal, setPaymentModal] = useState<{
-    customerId: string;
-    customerName: string;
-    subscriptionId?: string;
-    suggestedAmount: number;
-    label: string;
-  } | null>(null);
-  const [payAmount, setPayAmount] = useState("");
-  const [payMethod, setPayMethod] = useState<PaymentMethod>("transferencia");
-  const [payNote, setPayNote] = useState("");
+  // Modal de cobro multimensual con descuento
+  const [payingSub, setPayingSub] = useState<SoftwareSubscription | null>(null);
 
   const filteredSubscriptions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -179,77 +170,6 @@ export function SubscriptionsAndDebtorsPanel({
         type: "error",
         text: "No se pudo consultar /api/license/status.",
       });
-    }
-  }
-
-  async function handleSubmitPayment(e: React.FormEvent) {
-    e.preventDefault();
-    if (!paymentModal) return;
-
-    const amount = Number(payAmount);
-    if (!(amount > 0)) return;
-
-    setBusyId(paymentModal.subscriptionId ?? paymentModal.customerId);
-    try {
-      const res = await fetch("/api/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customer_id: paymentModal.customerId,
-          subscription_id: paymentModal.subscriptionId ?? null,
-          amount,
-          payment_method: payMethod,
-          note: payNote || undefined,
-          notify_telegram: true,
-        }),
-      });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error ?? "Error registrando pago.");
-
-      // Actualización optimista local mientras refresca el servidor
-      if (paymentModal.subscriptionId) {
-        setSubscriptions((prev) =>
-          prev.map((s) => {
-            if (s.id !== paymentModal.subscriptionId) return s;
-            const remaining = Math.max(Number(s.saldo_pendiente) - amount, 0);
-            return {
-              ...s,
-              saldo_pendiente: remaining,
-              periodos_pendientes:
-                s.monthly_amount > 0
-                  ? Math.ceil(remaining / s.monthly_amount)
-                  : 0,
-              status: remaining === 0 ? "active" : s.status,
-              suspended_at: remaining === 0 ? null : s.suspended_at,
-            };
-          })
-        );
-      }
-
-      setDebtors((prev) =>
-        prev
-          .map((d) =>
-            d.customer_id === paymentModal.customerId
-              ? { ...d, total_debt: Math.max(Number(d.total_debt) - amount, 0) }
-              : d
-          )
-          .filter((d) => d.total_debt > 0)
-      );
-
-      setBanner({
-        type: "info",
-        text: `Pago de $${amount.toFixed(2)} registrado para ${paymentModal.customerName}. Saldos y agenda sincronizados.`,
-      });
-      setPaymentModal(null);
-      setPayNote("");
-      router.refresh();
-    } catch (err) {
-      setBanner({
-        type: "error",
-        text: err instanceof Error ? err.message : "Error registrando pago.",
-      });
-    } finally {
-      setBusyId(null);
     }
   }
 
@@ -457,20 +377,7 @@ export function SubscriptionsAndDebtorsPanel({
                     <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          const suggested =
-                            sub.saldo_pendiente > 0
-                              ? sub.saldo_pendiente
-                              : sub.monthly_amount;
-                          setPayAmount(String(suggested));
-                          setPaymentModal({
-                            customerId: sub.customer_id,
-                            customerName: sub.customer?.full_name ?? "Cliente",
-                            subscriptionId: sub.id,
-                            suggestedAmount: suggested,
-                            label: `Renovación ${sub.system_name}`,
-                          });
-                        }}
+                        onClick={() => setPayingSub(sub)}
                         className="rounded-lg bg-emerald-600 px-2 py-2 text-center text-xs font-semibold text-white hover:bg-emerald-700"
                       >
                         Cobrar
@@ -624,21 +531,7 @@ export function SubscriptionsAndDebtorsPanel({
                         <div className="flex flex-wrap justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              const suggested =
-                                sub.saldo_pendiente > 0
-                                  ? sub.saldo_pendiente
-                                  : sub.monthly_amount;
-                              setPayAmount(String(suggested));
-                              setPaymentModal({
-                                customerId: sub.customer_id,
-                                customerName:
-                                  sub.customer?.full_name ?? "Cliente",
-                                subscriptionId: sub.id,
-                                suggestedAmount: suggested,
-                                label: `Renovación ${sub.system_name}`,
-                              });
-                            }}
+                            onClick={() => setPayingSub(sub)}
                             className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                           >
                             Cobrar
@@ -850,87 +743,43 @@ export function SubscriptionsAndDebtorsPanel({
         )}
       </div>
 
-      {/* Modal de registro de pago / abono */}
-      {paymentModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
-          <form
-            onSubmit={handleSubmitPayment}
-            className="max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6"
-          >
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Registrar Pago / Abono
-              </h3>
-              <p className="text-xs text-slate-500">
-                {paymentModal.customerName} — {paymentModal.label}
-              </p>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Monto (USD)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={payAmount}
-                onChange={(e) => setPayAmount(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Método de pago
-              </label>
-              <select
-                value={payMethod}
-                onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                <option value="transferencia">Transferencia</option>
-                <option value="pago_movil">Pago Móvil</option>
-                <option value="efectivo">Efectivo</option>
-                <option value="zelle">Zelle</option>
-                <option value="binance">Binance / USDT</option>
-                <option value="tarjeta">Tarjeta</option>
-                <option value="otro">Otro</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Nota / Referencia
-              </label>
-              <input
-                type="text"
-                value={payNote}
-                onChange={(e) => setPayNote(e.target.value)}
-                placeholder="Ej. Ref #884920 - Mensualidad diciembre"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setPaymentModal(null)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={busyId !== null}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                Confirmar Pago
-              </button>
-            </div>
-          </form>
-        </div>
+      {/* Modal de registro de pago / abono multimensual con descuento */}
+      {payingSub && (
+        <SubscriptionPaymentModal
+          subscription={payingSub}
+          onClose={() => setPayingSub(null)}
+          onSuccess={({ amount, discount, periodsCovered, updatedSubscription }) => {
+            const totalCredit = amount + discount;
+            if (updatedSubscription) {
+              setSubscriptions((prev) =>
+                prev.map((s) => (s.id === payingSub.id ? updatedSubscription : s))
+              );
+            }
+            setDebtors((prev) =>
+              prev
+                .map((d) =>
+                  d.customer_id === payingSub.customer_id
+                    ? {
+                        ...d,
+                        total_debt: Math.max(Number(d.total_debt) - totalCredit, 0),
+                      }
+                    : d
+                )
+                .filter((d) => d.total_debt > 0)
+            );
+            const discText =
+              discount > 0 ? ` (descuento $${discount.toFixed(2)})` : "";
+            const perText =
+              periodsCovered > 1 ? ` · ${periodsCovered} periodos` : "";
+            setBanner({
+              type: "info",
+              text: `Pago de $${amount.toFixed(2)}${discText}${perText} registrado para ${payingSub.customer?.full_name ?? "Cliente"}. Saldos y agenda sincronizados.`,
+            });
+            setPayingSub(null);
+            router.refresh();
+          }}
+          onError={(msg) => setBanner({ type: "error", text: msg })}
+        />
       )}
     </section>
   );

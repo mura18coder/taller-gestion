@@ -4,11 +4,11 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { buildTelegramMessage, buildTelegramUrl } from "@/lib/telegram";
+import { SubscriptionPaymentModal } from "@/components/SubscriptionPaymentModal";
 import type {
   BillingCycle,
   Customer,
   LicenseStatusResponse,
-  PaymentMethod,
   SoftwareSubscription,
   SubscriptionStatus,
 } from "@/types/database";
@@ -87,10 +87,6 @@ export function SubscriptionsManager({
 
   // Modal cobrar
   const [payingSub, setPayingSub] = useState<SoftwareSubscription | null>(null);
-  const [payAmount, setPayAmount] = useState("");
-  const [payMethod, setPayMethod] = useState<PaymentMethod>("transferencia");
-  const [payReference, setPayReference] = useState("");
-  const [payNote, setPayNote] = useState("");
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -272,59 +268,6 @@ export function SubscriptionsManager({
         type: "error",
         text: "No se pudo consultar /api/license/status.",
       });
-    }
-  }
-
-  async function handleSubmitPayment(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!payingSub) return;
-    const amount = Number(payAmount);
-    if (!(amount > 0)) return;
-
-    setBusyId(payingSub.id);
-    setBanner(null);
-    try {
-      const res = await fetch("/api/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customer_id: payingSub.customer_id,
-          subscription_id: payingSub.id,
-          amount,
-          payment_method: payMethod,
-          reference: payReference || undefined,
-          note: payNote || undefined,
-          notify_telegram: true,
-        }),
-      });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error ?? "Error registrando pago.");
-
-      const refreshedRes = await fetch(`/api/subscriptions/${payingSub.id}`);
-      const refreshedJson = (await refreshedRes.json()) as {
-        data?: SoftwareSubscription;
-      };
-      if (refreshedJson.data) {
-        setSubscriptions((prev) =>
-          prev.map((s) => (s.id === payingSub.id ? refreshedJson.data! : s))
-        );
-      }
-
-      setBanner({
-        type: "info",
-        text: `Pago de $${amount.toFixed(2)} registrado para "${payingSub.system_name}".`,
-      });
-      setPayingSub(null);
-      setPayReference("");
-      setPayNote("");
-      router.refresh();
-    } catch (err) {
-      setBanner({
-        type: "error",
-        text: err instanceof Error ? err.message : "Error registrando pago.",
-      });
-    } finally {
-      setBusyId(null);
     }
   }
 
@@ -536,16 +479,7 @@ export function SubscriptionsManager({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setPayingSub(sub);
-                      setPayAmount(
-                        String(
-                          Number(sub.saldo_pendiente) > 0
-                            ? sub.saldo_pendiente
-                            : sub.monthly_amount
-                        )
-                      );
-                    }}
+                    onClick={() => setPayingSub(sub)}
                     className="flex-1 rounded-lg bg-emerald-600 px-2.5 py-2 text-center text-xs font-semibold text-white hover:bg-emerald-700"
                   >
                     Cobrar
@@ -719,16 +653,7 @@ export function SubscriptionsManager({
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            setPayingSub(sub);
-                            setPayAmount(
-                              String(
-                                Number(sub.saldo_pendiente) > 0
-                                  ? sub.saldo_pendiente
-                                  : sub.monthly_amount
-                              )
-                            );
-                          }}
+                          onClick={() => setPayingSub(sub)}
                           className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                         >
                           Cobrar
@@ -993,100 +918,32 @@ export function SubscriptionsManager({
         </div>
       )}
 
-      {/* Modal Cobrar Suscripción */}
+      {/* Modal Cobrar Suscripción (Multimensual + Descuento) */}
       {payingSub && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
-          <form
-            onSubmit={handleSubmitPayment}
-            className="max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6"
-          >
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Registrar Pago — {payingSub.system_name}
-              </h3>
-              <p className="text-xs text-slate-500">
-                {payingSub.customer?.full_name} · Vence {payingSub.next_due_date}
-              </p>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Monto (USD) *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={payAmount}
-                onChange={(e) => setPayAmount(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Método de pago
-              </label>
-              <select
-                value={payMethod}
-                onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                <option value="transferencia">Transferencia</option>
-                <option value="pago_movil">Pago Móvil</option>
-                <option value="efectivo">Efectivo</option>
-                <option value="zelle">Zelle</option>
-                <option value="binance">Binance / USDT</option>
-                <option value="tarjeta">Tarjeta</option>
-                <option value="otro">Otro</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Referencia
-              </label>
-              <input
-                type="text"
-                value={payReference}
-                onChange={(e) => setPayReference(e.target.value)}
-                placeholder="Ej. Ref #884920"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Nota
-              </label>
-              <input
-                type="text"
-                value={payNote}
-                onChange={(e) => setPayNote(e.target.value)}
-                placeholder="Renovación mensual"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setPayingSub(null)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={busyId !== null}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                Confirmar Pago
-              </button>
-            </div>
-          </form>
-        </div>
+        <SubscriptionPaymentModal
+          subscription={payingSub}
+          onClose={() => setPayingSub(null)}
+          onSuccess={({ amount, discount, periodsCovered, updatedSubscription }) => {
+            if (updatedSubscription) {
+              setSubscriptions((prev) =>
+                prev.map((s) => (s.id === payingSub.id ? updatedSubscription : s))
+              );
+            }
+            const discText =
+              discount > 0 ? ` (descuento $${discount.toFixed(2)})` : "";
+            const perText =
+              periodsCovered > 1 ? ` · ${periodsCovered} periodos` : "";
+            setBanner({
+              type: "info",
+              text: `Pago de $${amount.toFixed(2)}${discText}${perText} registrado para "${payingSub.system_name}".`,
+            });
+            setPayingSub(null);
+            router.refresh();
+          }}
+          onError={(msg) => {
+            setBanner({ type: "error", text: msg });
+          }}
+        />
       )}
     </section>
   );

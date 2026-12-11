@@ -138,6 +138,8 @@ export interface Payment {
   repair_order_id: string | null;
   subscription_id: string | null;
   amount: number;
+  discount: number;
+  periods_covered: number;
   payment_date: string;
   payment_method: PaymentMethod;
   reference: string | null;

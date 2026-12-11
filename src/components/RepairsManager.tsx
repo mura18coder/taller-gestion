@@ -72,6 +72,7 @@ export function RepairsManager({ initialOrders, customers }: RepairsManagerProps
   // Modal abono / pago
   const [payingOrder, setPayingOrder] = useState<RepairOrder | null>(null);
   const [payAmount, setPayAmount] = useState("");
+  const [payDiscount, setPayDiscount] = useState("0");
   const [payMethod, setPayMethod] = useState<PaymentMethod>("efectivo");
   const [payReference, setPayReference] = useState("");
   const [payNote, setPayNote] = useState("");
@@ -222,8 +223,9 @@ export function RepairsManager({ initialOrders, customers }: RepairsManagerProps
   async function handleSubmitPayment(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!payingOrder) return;
-    const amount = Number(payAmount);
-    if (!(amount > 0)) return;
+    const amount = Math.max(Number(payAmount) || 0, 0);
+    const discount = Math.max(Number(payDiscount) || 0, 0);
+    if (!(amount + discount > 0)) return;
 
     setBusyId(payingOrder.id);
     setBanner(null);
@@ -235,6 +237,7 @@ export function RepairsManager({ initialOrders, customers }: RepairsManagerProps
           customer_id: payingOrder.customer_id,
           repair_order_id: payingOrder.id,
           amount,
+          discount,
           payment_method: payMethod,
           reference: payReference || undefined,
           note: payNote || undefined,
@@ -254,9 +257,10 @@ export function RepairsManager({ initialOrders, customers }: RepairsManagerProps
 
       setBanner({
         type: "info",
-        text: `Abono de $${amount.toFixed(2)} aplicado a la orden #${payingOrder.order_number}.`,
+        text: `Abono de $${amount.toFixed(2)}${discount > 0 ? ` (descuento $${discount.toFixed(2)})` : ""} aplicado a la orden #${payingOrder.order_number}.`,
       });
       setPayingOrder(null);
+      setPayDiscount("0");
       setPayReference("");
       setPayNote("");
       router.refresh();
@@ -963,19 +967,43 @@ export function RepairsManager({ initialOrders, customers }: RepairsManagerProps
               </p>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
-                Monto (USD) *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={payAmount}
-                onChange={(e) => setPayAmount(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Monto recibido (USD) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Descuento (USD)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={payDiscount}
+                  onChange={(e) => {
+                    const disc = Math.max(parseFloat(e.target.value) || 0, 0);
+                    setPayDiscount(e.target.value);
+                    const net = Math.max(
+                      Number(payingOrder.saldo_pendiente) - disc,
+                      0
+                    );
+                    setPayAmount(net.toFixed(2));
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
             </div>
 
             <div>

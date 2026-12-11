@@ -99,10 +99,12 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
       "Cliente",
       "Tipo",
       "Concepto",
+      "Periodos",
       "Metodo",
       "Referencia",
       "Nota",
-      "Monto USD",
+      "Descuento USD",
+      "Monto Cobrado USD",
     ];
     const escape = (val: string | number | null | undefined) =>
       `"${String(val ?? "").replace(/"/g, '""')}"`;
@@ -120,9 +122,11 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
         p.customer?.full_name ?? "",
         tipo,
         concepto,
+        p.periods_covered ?? 1,
         METHOD_LABELS[p.payment_method],
         p.reference ?? "",
         p.note ?? "",
+        Number(p.discount ?? 0).toFixed(2),
         Number(p.amount).toFixed(2),
       ]
         .map(escape)
@@ -356,6 +360,21 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
                 </span>
               </div>
 
+              {(Number(p.discount ?? 0) > 0 || (p.periods_covered ?? 1) > 1) && (
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {(p.periods_covered ?? 1) > 1 && (
+                    <span className="rounded bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700">
+                      {p.periods_covered} periodos
+                    </span>
+                  )}
+                  {Number(p.discount ?? 0) > 0 && (
+                    <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                      Desc: −${Number(p.discount).toFixed(2)}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="text-xs text-slate-700">
                 {p.repair_order ? (
                   <div>
@@ -483,6 +502,18 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
                     <span className="font-bold text-emerald-700">
                       ${Number(p.amount).toFixed(2)}
                     </span>
+                    <div className="mt-0.5 flex flex-wrap gap-1">
+                      {(p.periods_covered ?? 1) > 1 && (
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          {p.periods_covered}p
+                        </span>
+                      )}
+                      {Number(p.discount ?? 0) > 0 && (
+                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          −${Number(p.discount).toFixed(2)}
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   <td className="py-3 text-right">

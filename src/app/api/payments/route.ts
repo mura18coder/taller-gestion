@@ -16,6 +16,8 @@ interface CreatePaymentBody {
   repair_order_id?: string | null;
   subscription_id?: string | null;
   amount: number;
+  discount?: number;
+  periods_covered?: number;
   payment_method: PaymentMethod;
   payment_date?: string;
   reference?: string;
@@ -80,12 +82,15 @@ export async function POST(req: NextRequest) {
 
   const hasOrder = Boolean(body.repair_order_id);
   const hasSub = Boolean(body.subscription_id);
+  const amount = Math.max(Number(body.amount ?? 0), 0);
+  const discount = Math.max(Number(body.discount ?? 0), 0);
+  const periodsCovered = Math.max(Math.floor(Number(body.periods_covered ?? 1)), 1);
 
-  if (!body.customer_id || (hasOrder === hasSub) || !(Number(body.amount) > 0)) {
+  if (!body.customer_id || hasOrder === hasSub || !(amount + discount > 0)) {
     return NextResponse.json(
       {
         error:
-          "Debe indicar customer_id, amount > 0 y exactamente uno de repair_order_id o subscription_id.",
+          "Debe indicar customer_id, un monto o descuento mayor a 0 y exactamente uno de repair_order_id o subscription_id.",
       },
       { status: 400 }
     );
@@ -97,7 +102,9 @@ export async function POST(req: NextRequest) {
       customer_id: body.customer_id,
       repair_order_id: body.repair_order_id ?? null,
       subscription_id: body.subscription_id ?? null,
-      amount: Number(body.amount),
+      amount: Number(amount.toFixed(2)),
+      discount: Number(discount.toFixed(2)),
+      periods_covered: body.subscription_id ? periodsCovered : 1,
       payment_method: body.payment_method ?? "efectivo",
       payment_date: body.payment_date ?? new Date().toISOString(),
       reference: body.reference?.trim() || null,

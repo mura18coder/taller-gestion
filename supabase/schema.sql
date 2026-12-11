@@ -211,13 +211,17 @@ CREATE TABLE IF NOT EXISTS public.payments (
   repair_order_id UUID REFERENCES public.repair_orders(id) ON DELETE CASCADE,
   subscription_id UUID REFERENCES public.software_subscriptions(id) ON DELETE CASCADE,
 
-  amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+  amount NUMERIC(12, 2) NOT NULL CHECK (amount >= 0),
+  discount NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (discount >= 0),
+  periods_covered INTEGER NOT NULL DEFAULT 1 CHECK (periods_covered >= 1),
   payment_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   payment_method payment_method_type NOT NULL DEFAULT 'efectivo',
   reference TEXT,
   note TEXT,
 
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+  CONSTRAINT payments_total_credit_positive CHECK ((amount + discount) > 0),
 
   -- Un pago debe pertenecer exactamente a una orden de reparación O a una suscripción
   CONSTRAINT chk_payment_single_target CHECK (
