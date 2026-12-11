@@ -30,15 +30,28 @@ export async function GET(req: NextRequest) {
   const customerId = searchParams.get("customer_id");
   const repairOrderId = searchParams.get("repair_order_id");
   const subscriptionId = searchParams.get("subscription_id");
+  const paymentMethod = searchParams.get("payment_method");
+  const from = searchParams.get("from");
+  const to = searchParams.get("to");
 
   let query = supabase
     .from("payments")
-    .select("*")
+    .select(
+      `
+      *,
+      customer:customers(id, full_name, phone, document_id),
+      repair_order:repair_orders(id, order_number, brand, model),
+      subscription:software_subscriptions(id, system_name, license_key)
+    `
+    )
     .order("payment_date", { ascending: false });
 
   if (customerId) query = query.eq("customer_id", customerId);
   if (repairOrderId) query = query.eq("repair_order_id", repairOrderId);
   if (subscriptionId) query = query.eq("subscription_id", subscriptionId);
+  if (paymentMethod) query = query.eq("payment_method", paymentMethod);
+  if (from) query = query.gte("payment_date", `${from}T00:00:00Z`);
+  if (to) query = query.lte("payment_date", `${to}T23:59:59Z`);
 
   const { data, error } = await query;
   if (error) {

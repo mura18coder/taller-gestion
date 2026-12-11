@@ -571,6 +571,12 @@ export function RepairsManager({ initialOrders, customers }: RepairsManagerProps
                             Telegram
                           </a>
                         )}
+                        <Link
+                          href={`/reparaciones/${o.id}/ticket`}
+                          className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          Ticket
+                        </Link>
                         <button
                           type="button"
                           onClick={() => openEditModal(o)}

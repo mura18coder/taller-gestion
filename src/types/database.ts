@@ -143,6 +143,9 @@ export interface Payment {
   reference: string | null;
   note: string | null;
   created_at: string;
+  customer?: Pick<Customer, "id" | "full_name" | "phone" | "document_id">;
+  repair_order?: Pick<RepairOrder, "id" | "order_number" | "brand" | "model"> | null;
+  subscription?: Pick<SoftwareSubscription, "id" | "system_name" | "license_key"> | null;
 }
 
 export interface NotificationLog {

@@ -14,6 +14,7 @@ const NAV_ITEMS = [
   { href: "/reparaciones", label: "Reparaciones" },
   { href: "/clientes", label: "Clientes" },
   { href: "/suscripciones", label: "Suscripciones" },
+  { href: "/pagos", label: "Pagos" },
 ];
 
 export function AppHeader({ userEmail }: AppHeaderProps) {

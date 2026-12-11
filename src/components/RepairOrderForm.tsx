@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   DEFAULT_INTAKE_CHECKLIST,
@@ -79,6 +80,7 @@ export function RepairOrderForm({ customers, onCreated }: RepairOrderFormProps) 
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
+    createdOrderId?: string;
   } | null>(null);
 
   const selectedCustomer = useMemo(
@@ -162,6 +164,7 @@ export function RepairOrderForm({ customers, onCreated }: RepairOrderFormProps) 
         text:
           payload.warning ??
           `Orden #${payload.data.order_number} registrada con éxito.`,
+        createdOrderId: payload.data.id,
       });
 
       // Reset de campos del equipo
@@ -558,13 +561,21 @@ export function RepairOrderForm({ customers, onCreated }: RepairOrderFormProps) 
 
       {feedback && (
         <div
-          className={`rounded-lg border px-4 py-3 text-sm ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm ${
             feedback.type === "success"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
               : "border-rose-200 bg-rose-50 text-rose-800"
           }`}
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          {feedback.createdOrderId && (
+            <Link
+              href={`/reparaciones/${feedback.createdOrderId}/ticket`}
+              className="rounded-md bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Imprimir Ticket
+            </Link>
+          )}
         </div>
       )}
 
