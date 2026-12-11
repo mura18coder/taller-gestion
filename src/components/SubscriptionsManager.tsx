@@ -364,12 +364,12 @@ export function SubscriptionsManager({
 
   return (
     <section className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Suscripciones & Licencias de Software
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            Suscripciones & Licencias
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-xs text-slate-500 sm:text-sm">
             Alta de licencias, renovaciones, corte remoto vía{" "}
             <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">
               /api/license/status
@@ -382,7 +382,7 @@ export function SubscriptionsManager({
           type="button"
           onClick={openCreateModal}
           disabled={customers.length === 0}
-          className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
         >
           + Nueva Suscripción
         </button>
@@ -421,24 +421,24 @@ export function SubscriptionsManager({
       )}
 
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
+        <div className="flex flex-col gap-2.5 border-b border-slate-100 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4">
           <span className="text-sm font-semibold text-slate-700">
             {filtered.length} de {subscriptions.length} licencia(s)
           </span>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar cliente, sistema, licencia o instancia..."
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+              placeholder="Buscar cliente, sistema, licencia..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none sm:w-56 sm:py-1.5"
             />
             <select
               value={statusFilter}
               onChange={(e) =>
                 setStatusFilter(e.target.value as SubscriptionStatus | "all")
               }
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 sm:w-auto sm:py-1.5"
             >
               <option value="all">Todos los estados</option>
               <option value="active">Activos</option>
@@ -449,7 +449,166 @@ export function SubscriptionsManager({
           </div>
         </div>
 
-        <div className="overflow-x-auto p-4">
+        {/* Tarjetas móvil */}
+        <div className="divide-y divide-slate-100 md:hidden">
+          {filtered.map((sub) => {
+            const style = STATUS_STYLES[sub.status];
+            const tgEvent =
+              sub.status === "suspended"
+                ? "subscription_suspended"
+                : sub.status === "past_due"
+                  ? "subscription_past_due"
+                  : "subscription_due_soon";
+            const tgMessage = buildTelegramMessage(tgEvent, {
+              customerName: sub.customer?.full_name ?? "Cliente",
+              systemName: sub.system_name,
+              amount:
+                Number(sub.saldo_pendiente) > 0
+                  ? Number(sub.saldo_pendiente)
+                  : Number(sub.monthly_amount),
+              dueDate: sub.next_due_date,
+              pendingPeriods: Math.max(sub.periodos_pendientes, 1),
+            });
+            const tgUrl = sub.customer
+              ? buildTelegramUrl({
+                  username: sub.customer.telegram_username,
+                  phone: sub.customer.phone,
+                  message: tgMessage,
+                })
+              : null;
+
+            return (
+              <div key={sub.id} className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">
+                      {sub.system_name}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {sub.customer?.full_name ?? "—"}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${style.badge}`}
+                  >
+                    {style.label}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+                    {sub.license_key}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleVerifyLicense(sub.license_key)}
+                    className="font-medium text-blue-600 underline"
+                  >
+                    Probar API
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5 text-xs">
+                  <div>
+                    <span className="text-slate-500">
+                      Vence ({CYCLE_LABELS[sub.billing_cycle]})
+                    </span>
+                    <p className="font-semibold text-slate-800">
+                      {sub.next_due_date}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">
+                      Saldo ({sub.periodos_pendientes}p)
+                    </span>
+                    <p
+                      className={`font-bold ${
+                        Number(sub.saldo_pendiente) > 0
+                          ? "text-rose-600"
+                          : "text-emerald-700"
+                      }`}
+                    >
+                      ${Number(sub.saldo_pendiente).toFixed(2)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayingSub(sub);
+                      setPayAmount(
+                        String(
+                          Number(sub.saldo_pendiente) > 0
+                            ? sub.saldo_pendiente
+                            : sub.monthly_amount
+                        )
+                      );
+                    }}
+                    className="flex-1 rounded-lg bg-emerald-600 px-2.5 py-2 text-center text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Cobrar
+                  </button>
+
+                  {sub.status !== "suspended" ? (
+                    <button
+                      type="button"
+                      disabled={busyId === sub.id}
+                      onClick={() => handleToggleService(sub, "suspend")}
+                      className="flex-1 rounded-lg bg-rose-600 px-2.5 py-2 text-center text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                    >
+                      Cortar
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === sub.id}
+                      onClick={() => handleToggleService(sub, "reactivate")}
+                      className="flex-1 rounded-lg bg-blue-600 px-2.5 py-2 text-center text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      Reactivar
+                    </button>
+                  )}
+
+                  {tgUrl && (
+                    <a
+                      href={tgUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                    >
+                      Telegram
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(sub)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === sub.id}
+                    onClick={() => handleDelete(sub)}
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    Eliminar
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {filtered.length === 0 && (
+            <p className="p-6 text-center text-sm text-slate-500">
+              No hay suscripciones registradas todavía.
+            </p>
+          )}
+        </div>
+
+        {/* Tabla escritorio */}
+        <div className="hidden overflow-x-auto p-4 md:block">
           <table className="w-full min-w-[920px] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
@@ -647,10 +806,10 @@ export function SubscriptionsManager({
 
       {/* Modal Crear / Editar Suscripción */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
           <form
             onSubmit={handleSaveSubscription}
-            className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+            className="max-h-[92dvh] w-full max-w-xl space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h2 className="text-base font-semibold text-slate-900">
@@ -836,10 +995,10 @@ export function SubscriptionsManager({
 
       {/* Modal Cobrar Suscripción */}
       {payingSub && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
           <form
             onSubmit={handleSubmitPayment}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+            className="max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6"
           >
             <div>
               <h3 className="text-base font-semibold text-slate-900">

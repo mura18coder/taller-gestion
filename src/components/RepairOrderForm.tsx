@@ -195,7 +195,7 @@ export function RepairOrderForm({ customers, onCreated }: RepairOrderFormProps) 
   return (
     <form
       onSubmit={handleSubmit}
-      className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:space-y-6 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
         <div>
@@ -583,7 +583,7 @@ export function RepairOrderForm({ customers, onCreated }: RepairOrderFormProps) 
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:py-2.5"
         >
           {submitting ? "Guardando orden..." : "Registrar Orden de Reparación"}
         </button>

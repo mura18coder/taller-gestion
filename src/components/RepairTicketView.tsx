@@ -89,12 +89,12 @@ export function RepairTicketView({ order, payments }: RepairTicketViewProps) {
     : null;
 
   return (
-    <div className="min-h-screen bg-slate-100 py-6 print:min-h-0 print:bg-white print:py-0">
+    <div className="min-h-screen bg-slate-100 px-3 py-4 sm:py-6 print:min-h-0 print:bg-white print:p-0">
       {/* Barra de acciones (oculta al imprimir) */}
-      <div className="mx-auto mb-5 flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 print:hidden">
+      <div className="mx-auto mb-4 flex max-w-3xl flex-col gap-2.5 sm:mb-5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between print:hidden">
         <Link
           href="/reparaciones"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="w-fit rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
         >
           ← Volver a Reparaciones
         </Link>
@@ -130,16 +130,16 @@ export function RepairTicketView({ order, payments }: RepairTicketViewProps) {
               href={telegramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700"
+              className="flex-1 rounded-lg bg-sky-600 px-3 py-2 text-center text-xs font-semibold text-white hover:bg-sky-700 sm:flex-none sm:py-1.5"
             >
-              Enviar por Telegram
+              Telegram
             </a>
           )}
 
           <button
             type="button"
             onClick={() => window.print()}
-            className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            className="flex-1 rounded-lg bg-slate-900 px-4 py-2 text-center text-xs font-semibold text-white hover:bg-slate-800 sm:flex-none sm:py-1.5"
           >
             Imprimir / PDF
           </button>
@@ -151,7 +151,7 @@ export function RepairTicketView({ order, payments }: RepairTicketViewProps) {
         className={`ticket-sheet mx-auto bg-white text-slate-900 shadow-sm print:shadow-none ${
           format === "thermal"
             ? "max-w-[302px] border border-slate-300 p-4 font-mono text-[11px] leading-snug print:max-w-[80mm] print:border-0"
-            : "max-w-3xl rounded-2xl border border-slate-200 p-8 text-sm print:max-w-none print:rounded-none print:border-0 print:p-2"
+            : "max-w-3xl rounded-2xl border border-slate-200 p-5 text-sm sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-2"
         }`}
       >
         {/* Cabecera */}
@@ -245,7 +245,7 @@ export function RepairTicketView({ order, payments }: RepairTicketViewProps) {
                 : "Sin accesorios ni observaciones marcadas."}
             </p>
           ) : (
-            <div className="grid grid-cols-3 gap-1.5 text-xs">
+            <div className="grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-3">
               {CHECKLIST_LABELS.map((item) => {
                 const checked = Boolean(order.intake_checklist?.[item.key]);
                 return (

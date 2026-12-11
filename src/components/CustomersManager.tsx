@@ -174,12 +174,12 @@ export function CustomersManager({ initialCustomers }: CustomersManagerProps) {
 
   return (
     <section className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
             Directorio de Clientes
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-xs text-slate-500 sm:text-sm">
             Administra contactos, datos de Telegram y métricas acumuladas por
             cliente.
           </p>
@@ -188,7 +188,7 @@ export function CustomersManager({ initialCustomers }: CustomersManagerProps) {
         <button
           type="button"
           onClick={openCreateModal}
-          className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700"
+          className="w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 sm:w-auto"
         >
           + Nuevo Cliente
         </button>
@@ -207,7 +207,7 @@ export function CustomersManager({ initialCustomers }: CustomersManagerProps) {
       )}
 
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
+        <div className="flex flex-col gap-2.5 border-b border-slate-100 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
           <span className="text-sm font-semibold text-slate-700">
             {filtered.length} de {customers.length} cliente(s)
           </span>
@@ -216,11 +216,114 @@ export function CustomersManager({ initialCustomers }: CustomersManagerProps) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por nombre, teléfono, documento o @telegram..."
-            className="w-full max-w-sm rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none sm:max-w-sm sm:py-1.5"
           />
         </div>
 
-        <div className="overflow-x-auto p-4">
+        {/* Tarjetas móvil */}
+        <div className="divide-y divide-slate-100 md:hidden">
+          {filtered.map((c) => {
+            const tgMsg =
+              Number(c.pending_balance) > 0
+                ? buildTelegramMessage("payment_reminder", {
+                    customerName: c.full_name,
+                    amount: Number(c.pending_balance),
+                  })
+                : `Hola ${c.full_name}, le saludamos de ${process.env.NEXT_PUBLIC_BUSINESS_NAME || "Taller Técnico & Soporte"}.`;
+            const tgUrl = buildTelegramUrl({
+              username: c.telegram_username,
+              phone: c.phone,
+              message: tgMsg,
+            });
+
+            return (
+              <div key={c.id} className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">
+                      {c.full_name}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {c.phone}
+                      {c.document_id ? ` · ${c.document_id}` : ""}
+                    </p>
+                    {(c.telegram_username || c.telegram_chat_id) && (
+                      <p className="text-[11px] text-sky-700">
+                        {c.telegram_username ? `@${c.telegram_username}` : ""}
+                        {c.telegram_chat_id ? ` · ID: ${c.telegram_chat_id}` : ""}
+                      </p>
+                    )}
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-lg px-2 py-1 text-xs font-bold ${
+                      Number(c.pending_balance) > 0
+                        ? "bg-rose-50 text-rose-700"
+                        : "bg-emerald-50 text-emerald-700"
+                    }`}
+                  >
+                    ${Number(c.pending_balance).toFixed(2)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs">
+                  <div>
+                    <span className="text-slate-500">Órdenes</span>
+                    <p className="font-semibold text-slate-800">
+                      {c.repair_orders_count}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Facturado</span>
+                    <p className="font-semibold text-slate-800">
+                      ${Number(c.total_billed).toFixed(2)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Ganancia</span>
+                    <p className="font-semibold text-emerald-700">
+                      ${Number(c.total_profit).toFixed(2)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <a
+                    href={tgUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-lg border border-sky-300 bg-sky-50 px-2 py-2 text-center text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                  >
+                    Telegram
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(c)}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingId === c.id}
+                    onClick={() => handleDelete(c)}
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-2 text-center text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    Eliminar
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {filtered.length === 0 && (
+            <p className="p-6 text-center text-sm text-slate-500">
+              No hay clientes registrados. Toca <strong>+ Nuevo Cliente</strong>{" "}
+              para comenzar.
+            </p>
+          )}
+        </div>
+
+        {/* Tabla escritorio */}
+        <div className="hidden overflow-x-auto p-4 md:block">
           <table className="w-full min-w-[820px] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
@@ -341,10 +444,10 @@ export function CustomersManager({ initialCustomers }: CustomersManagerProps) {
 
       {/* Modal Crear / Editar Cliente */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
           <form
             onSubmit={handleSubmit}
-            className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+            className="max-h-[92dvh] w-full max-w-xl space-y-4 overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>

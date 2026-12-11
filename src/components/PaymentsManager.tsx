@@ -175,12 +175,12 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
             Historial de Pagos & Caja
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-xs text-slate-500 sm:text-sm">
             Ingresos recibidos por reparaciones de taller y renovaciones de
             software.
           </p>
@@ -190,7 +190,7 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
           type="button"
           onClick={handleExportCsv}
           disabled={filtered.length === 0}
-          className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:py-2"
         >
           Exportar CSV ({filtered.length})
         </button>
@@ -266,16 +266,16 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
 
       {/* Filtros + Tabla */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 p-4">
+        <div className="flex flex-col gap-2.5 border-b border-slate-100 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar cliente, #orden, sistema, referencia..."
-            className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none sm:max-w-xs sm:py-1.5"
           />
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <select
               value={sourceFilter}
               onChange={(e) =>
@@ -283,11 +283,11 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
                   e.target.value as "all" | "repair" | "subscription"
                 )
               }
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 sm:w-auto sm:py-1.5"
             >
-              <option value="all">Todos los conceptos</option>
-              <option value="repair">Solo Reparaciones</option>
-              <option value="subscription">Solo Suscripciones</option>
+              <option value="all">Conceptos</option>
+              <option value="repair">Reparaciones</option>
+              <option value="subscription">Suscripciones</option>
             </select>
 
             <select
@@ -295,9 +295,9 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
               onChange={(e) =>
                 setMethodFilter(e.target.value as PaymentMethod | "all")
               }
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 sm:w-auto sm:py-1.5"
             >
-              <option value="all">Todos los métodos</option>
+              <option value="all">Métodos</option>
               {(Object.keys(METHOD_LABELS) as PaymentMethod[]).map((m) => (
                 <option key={m} value={m}>
                   {METHOD_LABELS[m]}
@@ -310,14 +310,14 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
               title="Desde"
-              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-900 sm:w-auto sm:py-1.5"
             />
             <input
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
               title="Hasta"
-              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-900 sm:w-auto sm:py-1.5"
             />
 
             {(fromDate || toDate || search || sourceFilter !== "all" || methodFilter !== "all") && (
@@ -330,15 +330,86 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
                   setFromDate("");
                   setToDate("");
                 }}
-                className="text-xs font-semibold text-blue-600 hover:underline"
+                className="col-span-2 py-1 text-center text-xs font-semibold text-blue-600 hover:underline sm:col-span-1"
               >
-                Limpiar
+                Limpiar filtros
               </button>
             )}
           </div>
         </div>
 
-        <div className="overflow-x-auto p-4">
+        {/* Tarjetas móvil */}
+        <div className="divide-y divide-slate-100 md:hidden">
+          {filtered.map((p) => (
+            <div key={p.id} className="space-y-2.5 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-slate-900">
+                    {p.customer?.full_name ?? "—"}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {formatDateTime(p.payment_date)} · {METHOD_LABELS[p.payment_method]}
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-lg bg-emerald-50 px-2.5 py-1 text-sm font-bold text-emerald-700">
+                  ${Number(p.amount).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="text-xs text-slate-700">
+                {p.repair_order ? (
+                  <div>
+                    <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-800">
+                      Taller
+                    </span>{" "}
+                    <Link
+                      href={`/reparaciones/${p.repair_order.id}/ticket`}
+                      className="font-medium text-blue-700 underline"
+                    >
+                      Orden #{p.repair_order.order_number} ·{" "}
+                      {p.repair_order.brand} {p.repair_order.model}
+                    </Link>
+                  </div>
+                ) : p.subscription ? (
+                  <div>
+                    <span className="rounded bg-purple-50 px-1.5 py-0.5 text-[11px] font-semibold text-purple-800">
+                      Software
+                    </span>{" "}
+                    <span className="font-medium">
+                      {p.subscription.system_name}
+                    </span>
+                  </div>
+                ) : null}
+                {(p.reference || p.note) && (
+                  <p className="mt-1 text-slate-500">
+                    {p.reference ? `Ref: ${p.reference}` : ""}
+                    {p.reference && p.note ? " · " : ""}
+                    {p.note ?? ""}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={deletingId === p.id}
+                  onClick={() => handleDelete(p)}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  Anular pago
+                </button>
+              </div>
+            </div>
+          ))}
+          {filtered.length === 0 && (
+            <p className="p-6 text-center text-sm text-slate-500">
+              No hay pagos registrados que coincidan con el filtro.
+            </p>
+          )}
+        </div>
+
+        {/* Tabla escritorio */}
+        <div className="hidden overflow-x-auto p-4 md:block">
           <table className="w-full min-w-[860px] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">

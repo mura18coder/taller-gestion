@@ -75,41 +75,41 @@ export default async function HomePage() {
 
   return (
     <AppShell>
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
             Panel Integral de Taller & Renovaciones
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-xs text-slate-500 sm:text-sm">
             Recepción de equipos, ganancia neta, cuentas por cobrar y licencias
             conectadas a Supabase y Telegram.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
           <Link
             href="/clientes"
-            className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="flex items-center justify-center rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:px-3.5"
           >
             Clientes ({stats.totalCustomers})
           </Link>
           <Link
             href="/reparaciones"
-            className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="flex items-center justify-center rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:px-3.5"
           >
-            Taller Activo ({stats.activeRepairs})
+            Taller ({stats.activeRepairs})
           </Link>
           <Link
             href="/suscripciones"
-            className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            className="flex items-center justify-center rounded-xl bg-slate-900 px-2.5 py-2 text-center text-xs font-semibold text-white hover:bg-slate-800 sm:px-3.5"
           >
-            Gestionar Licencias
+            Licencias
           </Link>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+        <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:col-span-1">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Ganancia neta taller
           </p>
@@ -129,21 +129,21 @@ export default async function HomePage() {
             {stats.activeRepairs}
           </p>
           <p className="text-xs text-slate-500">
-            Órdenes abiertas sin entregar
+            Órdenes abiertas
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Clientes registrados
+            Clientes
           </p>
           <p className="mt-1 text-2xl font-bold text-slate-900">
             {stats.totalCustomers}
           </p>
           <p className="text-xs text-slate-500">
             {stats.totalCustomers === 0
-              ? "Crea tu primer cliente en /clientes"
-              : "Disponibles para órdenes y licencias"}
+              ? "Crea tu primer cliente"
+              : "Registrados"}
           </p>
         </div>
       </div>
