@@ -15,7 +15,7 @@ import type { SubscriptionStatus } from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
-const REMINDER_DAYS_BEFORE = 3;
+const REMINDER_DAYS_BEFORE = 5;
 
 interface SubscriptionWithCustomer {
   id: string;

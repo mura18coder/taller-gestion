@@ -208,13 +208,13 @@ export async function deleteCalendarEvent(
 
 /**
  * Sincroniza los dos eventos de agenda de una suscripción de software:
- * 1) Recordatorio previo al vencimiento (3 días antes).
- * 2) Fecha límite de vencimiento / posible corte de servicio (next_due_date + grace_days).
+ * 1) Recordatorio previo al vencimiento (5 días antes).
+ * 2) Día de corte de servicio (next_due_date + grace_days).
  */
 export async function syncSubscriptionCalendarEvents(
   subscription: SubscriptionCalendarSyncInput,
   customer: SubscriptionCalendarCustomer,
-  reminderDaysBefore = 3
+  reminderDaysBefore = 5
 ): Promise<{
   reminderEventId: string | null;
   dueEventId: string | null;
@@ -234,15 +234,15 @@ export async function syncSubscriptionCalendarEvents(
 
   const reminderRes = await upsertCalendarEvent({
     eventId: subscription.google_calendar_reminder_event_id,
-    summary: `[Recordatorio 3d] Soporte/Mensualidad: ${subscription.system_name} - ${customer.full_name}`,
+    summary: `[Recordatorio ${reminderDaysBefore}d] Soporte/Mensualidad: ${subscription.system_name} - ${customer.full_name}`,
     description: [
-      `RECORDATORIO PREVIO DE VENCIMIENTO (3 DÍAS ANTES)`,
+      `RECORDATORIO PREVIO DE VENCIMIENTO (${reminderDaysBefore} DÍAS ANTES)`,
       `Cliente: ${customer.full_name}`,
       `Teléfono: ${customer.phone}`,
       `Sistema / Soporte: ${subscription.system_name}`,
       `Monto: ${currency} ${subscription.monthly_amount.toFixed(2)}`,
       `Fecha de vencimiento: ${subscription.next_due_date}`,
-      `Fecha límite de corte (+${subscription.grace_days}d gracia): ${cutoffDate}`,
+      `Día de corte (+${subscription.grace_days}d gracia): ${cutoffDate}`,
       `Estado actual: ${subscription.status}`,
     ].join("\n"),
     date: reminderDate,
@@ -262,25 +262,25 @@ export async function syncSubscriptionCalendarEvents(
 
   const dueRes = await upsertCalendarEvent({
     eventId: subscription.google_calendar_due_event_id,
-    summary: `[VENCE HOY] Soporte/Mensualidad: ${subscription.system_name} - ${customer.full_name}`,
+    summary: `[DÍA DE CORTE] Soporte/Mensualidad: ${subscription.system_name} - ${customer.full_name}`,
     description: [
-      `VENCIMIENTO DE MENSUALIDAD / SOPORTE`,
+      `DÍA DE CORTE DE SERVICIO / MENSUALIDAD Y SOPORTE`,
       `Cliente: ${customer.full_name}`,
       `Teléfono: ${customer.phone}`,
       `Sistema / Soporte: ${subscription.system_name}`,
-      `Vencimiento: ${subscription.next_due_date}`,
-      `Corte automático tras gracia (+${subscription.grace_days} días): ${cutoffDate}`,
+      `Vencimiento base: ${subscription.next_due_date}`,
+      `Día de corte (+${subscription.grace_days} días de gracia): ${cutoffDate}`,
       `Monto: ${currency} ${subscription.monthly_amount.toFixed(2)}`,
       `Estado actual: ${subscription.status}`,
     ].join("\n"),
-    date: subscription.next_due_date,
+    date: cutoffDate,
     startTime: "09:00",
     endTime: "09:30",
-    colorId: "11", // Rojo (vencimiento)
+    colorId: "11", // Rojo (día de corte)
     extendedProperties: {
       subscriptionId: subscription.id,
       customerId: customer.id,
-      kind: "subscription_due",
+      kind: "subscription_cutoff",
     },
   });
 

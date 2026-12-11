@@ -121,7 +121,7 @@ export function AgendaView({ subscriptions, embedUrl }: AgendaViewProps) {
         <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4 lg:col-span-8">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-800">
-              Google Calendar (Recordatorios 3d antes y día de vencimiento)
+              Google Calendar (Recordatorios 5d antes y día de corte)
             </h2>
             {embedUrl && (
               <a
