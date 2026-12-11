@@ -1,0 +1,167 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireApiAuth } from "@/lib/supabase/auth";
+import {
+  isGoogleCalendarConfigured,
+  syncSubscriptionCalendarEvents,
+} from "@/lib/google-calendar";
+import {
+  buildTelegramMessage,
+  sendTelegramWithDedupe,
+} from "@/lib/telegram";
+import type { PaymentMethod } from "@/types/database";
+
+interface CreatePaymentBody {
+  customer_id: string;
+  repair_order_id?: string | null;
+  subscription_id?: string | null;
+  amount: number;
+  payment_method: PaymentMethod;
+  payment_date?: string;
+  reference?: string;
+  note?: string;
+  notify_telegram?: boolean;
+}
+
+export async function GET(req: NextRequest) {
+  const { supabase, unauthorizedResponse } = await requireApiAuth();
+  if (unauthorizedResponse) return unauthorizedResponse;
+
+  const { searchParams } = new URL(req.url);
+  const customerId = searchParams.get("customer_id");
+  const repairOrderId = searchParams.get("repair_order_id");
+  const subscriptionId = searchParams.get("subscription_id");
+
+  let query = supabase
+    .from("payments")
+    .select("*")
+    .order("payment_date", { ascending: false });
+
+  if (customerId) query = query.eq("customer_id", customerId);
+  if (repairOrderId) query = query.eq("repair_order_id", repairOrderId);
+  if (subscriptionId) query = query.eq("subscription_id", subscriptionId);
+
+  const { data, error } = await query;
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  return NextResponse.json({ data });
+}
+
+/**
+ * POST /api/payments
+ * Registra un pago o abono sobre una orden de reparación o una suscripción de software.
+ * Los triggers en PostgreSQL recalculan saldos, estados y reactivación automáticamente.
+ */
+export async function POST(req: NextRequest) {
+  const { supabase, unauthorizedResponse } = await requireApiAuth();
+  if (unauthorizedResponse) return unauthorizedResponse;
+
+  let body: CreatePaymentBody;
+  try {
+    body = (await req.json()) as CreatePaymentBody;
+  } catch {
+    return NextResponse.json({ error: "Payload JSON inválido." }, { status: 400 });
+  }
+
+  const hasOrder = Boolean(body.repair_order_id);
+  const hasSub = Boolean(body.subscription_id);
+
+  if (!body.customer_id || (hasOrder === hasSub) || !(Number(body.amount) > 0)) {
+    return NextResponse.json(
+      {
+        error:
+          "Debe indicar customer_id, amount > 0 y exactamente uno de repair_order_id o subscription_id.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const { data: payment, error: insertError } = await supabase
+    .from("payments")
+    .insert({
+      customer_id: body.customer_id,
+      repair_order_id: body.repair_order_id ?? null,
+      subscription_id: body.subscription_id ?? null,
+      amount: Number(body.amount),
+      payment_method: body.payment_method ?? "efectivo",
+      payment_date: body.payment_date ?? new Date().toISOString(),
+      reference: body.reference?.trim() || null,
+      note: body.note?.trim() || null,
+    })
+    .select("*")
+    .single();
+
+  if (insertError || !payment) {
+    return NextResponse.json(
+      { error: insertError?.message ?? "No se pudo registrar el pago." },
+      { status: 500 }
+    );
+  }
+
+  // Si fue un pago de suscripción, sincronizamos Google Calendar con el nuevo next_due_date
+  // y opcionalmente enviamos confirmación de reactivación por Telegram.
+  if (body.subscription_id) {
+    const { data: sub } = await supabase
+      .from("software_subscriptions")
+      .select("*, customer:customers(id, full_name, phone, telegram_chat_id, telegram_username)")
+      .eq("id", body.subscription_id)
+      .single();
+
+    if (sub && sub.customer) {
+      if (isGoogleCalendarConfigured()) {
+        const cal = await syncSubscriptionCalendarEvents(
+          {
+            id: sub.id,
+            system_name: sub.system_name,
+            monthly_amount: Number(sub.monthly_amount),
+            next_due_date: sub.next_due_date,
+            grace_days: sub.grace_days,
+            status: sub.status,
+            google_calendar_reminder_event_id:
+              sub.google_calendar_reminder_event_id,
+            google_calendar_due_event_id: sub.google_calendar_due_event_id,
+          },
+          sub.customer
+        );
+
+        await supabase
+          .from("software_subscriptions")
+          .update({
+            google_calendar_reminder_event_id: cal.reminderEventId,
+            google_calendar_due_event_id: cal.dueEventId,
+          })
+          .eq("id", sub.id);
+      }
+
+      if (
+        body.notify_telegram &&
+        sub.status === "active" &&
+        (sub.customer.telegram_chat_id ||
+          process.env.TELEGRAM_DEFAULT_CHAT_ID ||
+          sub.customer.telegram_username ||
+          sub.customer.phone)
+      ) {
+        const msg = buildTelegramMessage("subscription_reactivated", {
+          customerName: sub.customer.full_name,
+          systemName: sub.system_name,
+          dueDate: sub.next_due_date,
+        });
+
+        await sendTelegramWithDedupe({
+          supabase,
+          customerId: sub.customer.id,
+          subscriptionId: sub.id,
+          chatId: sub.customer.telegram_chat_id,
+          username: sub.customer.telegram_username,
+          phone: sub.customer.phone,
+          eventType: "subscription_reactivated",
+          dedupeKey: `telegram_bot:payment:${payment.id}:reactivated`,
+          message: msg,
+        });
+      }
+    }
+  }
+
+  return NextResponse.json({ data: payment }, { status: 201 });
+}

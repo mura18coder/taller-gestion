@@ -1,0 +1,934 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { buildTelegramMessage, buildTelegramUrl } from "@/lib/telegram";
+import type {
+  BillingCycle,
+  Customer,
+  LicenseStatusResponse,
+  PaymentMethod,
+  SoftwareSubscription,
+  SubscriptionStatus,
+} from "@/types/database";
+
+interface SubscriptionsManagerProps {
+  initialSubscriptions: SoftwareSubscription[];
+  customers: Pick<Customer, "id" | "full_name" | "phone">[];
+}
+
+const STATUS_STYLES: Record<
+  SubscriptionStatus,
+  { label: string; badge: string }
+> = {
+  active: {
+    label: "Activo",
+    badge: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+  due_soon: {
+    label: "Por vencer",
+    badge: "bg-amber-100 text-amber-800 border-amber-200",
+  },
+  past_due: {
+    label: "Vencido (gracia)",
+    badge: "bg-orange-100 text-orange-800 border-orange-200",
+  },
+  suspended: {
+    label: "Suspendido / Corte",
+    badge: "bg-rose-100 text-rose-800 border-rose-200",
+  },
+};
+
+const CYCLE_LABELS: Record<BillingCycle, string> = {
+  monthly: "Mensual",
+  quarterly: "Trimestral",
+  semiannual: "Semestral",
+  annual: "Anual",
+};
+
+function defaultNextMonthIso(): string {
+  const d = new Date();
+  d.setMonth(d.getMonth() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+export function SubscriptionsManager({
+  initialSubscriptions,
+  customers,
+}: SubscriptionsManagerProps) {
+  const router = useRouter();
+  const [subscriptions, setSubscriptions] =
+    useState<SoftwareSubscription[]>(initialSubscriptions);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<SubscriptionStatus | "all">(
+    "all"
+  );
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{
+    type: "info" | "error";
+    text: string;
+    telegramUrl?: string | null;
+  } | null>(null);
+
+  // Modal crear / editar
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<SoftwareSubscription | null>(null);
+  const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
+  const [systemName, setSystemName] = useState("");
+  const [instanceId, setInstanceId] = useState("");
+  const [monthlyAmount, setMonthlyAmount] = useState("50");
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
+  const [nextDueDate, setNextDueDate] = useState(defaultNextMonthIso);
+  const [graceDays, setGraceDays] = useState("5");
+  const [saldoPendiente, setSaldoPendiente] = useState("0");
+  const [periodosPendientes, setPeriodosPendientes] = useState("0");
+  const [notes, setNotes] = useState("");
+
+  // Modal cobrar
+  const [payingSub, setPayingSub] = useState<SoftwareSubscription | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState<PaymentMethod>("transferencia");
+  const [payReference, setPayReference] = useState("");
+  const [payNote, setPayNote] = useState("");
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return subscriptions.filter((sub) => {
+      if (statusFilter !== "all" && sub.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        sub.system_name.toLowerCase().includes(q) ||
+        sub.license_key.toLowerCase().includes(q) ||
+        (sub.instance_id?.toLowerCase().includes(q) ?? false) ||
+        (sub.customer?.full_name.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [subscriptions, statusFilter, search]);
+
+  function openCreateModal() {
+    setEditing(null);
+    setCustomerId(customers[0]?.id ?? "");
+    setSystemName("");
+    setInstanceId("");
+    setMonthlyAmount("50");
+    setBillingCycle("monthly");
+    setNextDueDate(defaultNextMonthIso());
+    setGraceDays("5");
+    setSaldoPendiente("0");
+    setPeriodosPendientes("0");
+    setNotes("");
+    setBanner(null);
+    setModalOpen(true);
+  }
+
+  function openEditModal(sub: SoftwareSubscription) {
+    setEditing(sub);
+    setCustomerId(sub.customer_id);
+    setSystemName(sub.system_name);
+    setInstanceId(sub.instance_id ?? "");
+    setMonthlyAmount(String(sub.monthly_amount));
+    setBillingCycle(sub.billing_cycle);
+    setNextDueDate(sub.next_due_date);
+    setGraceDays(String(sub.grace_days));
+    setSaldoPendiente(String(sub.saldo_pendiente));
+    setPeriodosPendientes(String(sub.periodos_pendientes));
+    setNotes(sub.notes ?? "");
+    setBanner(null);
+    setModalOpen(true);
+  }
+
+  async function handleSaveSubscription(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusyId(editing?.id ?? "new");
+    setBanner(null);
+
+    try {
+      const url = editing
+        ? `/api/subscriptions/${editing.id}`
+        : "/api/subscriptions";
+      const method = editing ? "PATCH" : "POST";
+
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_id: customerId,
+          system_name: systemName,
+          instance_id: instanceId || null,
+          monthly_amount: Number(monthlyAmount) || 0,
+          billing_cycle: billingCycle,
+          next_due_date: nextDueDate,
+          grace_days: Number(graceDays) || 0,
+          saldo_pendiente: Number(saldoPendiente) || 0,
+          periodos_pendientes: Number(periodosPendientes) || 0,
+          notes: notes || null,
+        }),
+      });
+
+      const json = (await res.json()) as {
+        data?: SoftwareSubscription;
+        error?: string;
+      };
+      if (!res.ok || !json.data) {
+        throw new Error(json.error ?? "No se pudo guardar la suscripción.");
+      }
+
+      if (editing) {
+        setSubscriptions((prev) =>
+          prev.map((s) => (s.id === editing.id ? json.data! : s))
+        );
+        setBanner({
+          type: "info",
+          text: `Suscripción "${json.data.system_name}" actualizada.`,
+        });
+      } else {
+        setSubscriptions((prev) =>
+          [...prev, json.data!].sort((a, b) =>
+            a.next_due_date.localeCompare(b.next_due_date)
+          )
+        );
+        setBanner({
+          type: "info",
+          text: `Licencia ${json.data.license_key} creada para "${json.data.system_name}".`,
+        });
+      }
+
+      setModalOpen(false);
+      router.refresh();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Error inesperado.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleToggleService(
+    sub: SoftwareSubscription,
+    action: "suspend" | "reactivate"
+  ) {
+    setBusyId(sub.id);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/subscriptions/${sub.id}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          notify_telegram: true,
+          reason:
+            action === "suspend"
+              ? "Corte desde panel administrativo"
+              : undefined,
+        }),
+      });
+      const json = (await res.json()) as {
+        data?: SoftwareSubscription;
+        telegramFallbackUrl?: string | null;
+        error?: string;
+      };
+      if (!res.ok || !json.data) {
+        throw new Error(json.error ?? "No se pudo actualizar el servicio.");
+      }
+
+      setSubscriptions((prev) =>
+        prev.map((item) => (item.id === sub.id ? json.data! : item))
+      );
+      setBanner({
+        type: "info",
+        text:
+          action === "suspend"
+            ? `Sistema "${sub.system_name}" SUSPENDIDO.`
+            : `Sistema "${sub.system_name}" REACTIVADO.`,
+        telegramUrl: json.telegramFallbackUrl,
+      });
+      router.refresh();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Error de red.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleVerifyLicense(licenseKey: string) {
+    setBanner(null);
+    try {
+      const res = await fetch(
+        `/api/license/status?key=${encodeURIComponent(licenseKey)}`
+      );
+      const data = (await res.json()) as LicenseStatusResponse;
+      setBanner({
+        type: data.active ? "info" : "error",
+        text: `API Licencia (${licenseKey}): active=${String(data.active)} | status=${data.status} — ${data.message}`,
+      });
+    } catch {
+      setBanner({
+        type: "error",
+        text: "No se pudo consultar /api/license/status.",
+      });
+    }
+  }
+
+  async function handleSubmitPayment(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!payingSub) return;
+    const amount = Number(payAmount);
+    if (!(amount > 0)) return;
+
+    setBusyId(payingSub.id);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_id: payingSub.customer_id,
+          subscription_id: payingSub.id,
+          amount,
+          payment_method: payMethod,
+          reference: payReference || undefined,
+          note: payNote || undefined,
+          notify_telegram: true,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Error registrando pago.");
+
+      const refreshedRes = await fetch(`/api/subscriptions/${payingSub.id}`);
+      const refreshedJson = (await refreshedRes.json()) as {
+        data?: SoftwareSubscription;
+      };
+      if (refreshedJson.data) {
+        setSubscriptions((prev) =>
+          prev.map((s) => (s.id === payingSub.id ? refreshedJson.data! : s))
+        );
+      }
+
+      setBanner({
+        type: "info",
+        text: `Pago de $${amount.toFixed(2)} registrado para "${payingSub.system_name}".`,
+      });
+      setPayingSub(null);
+      setPayReference("");
+      setPayNote("");
+      router.refresh();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Error registrando pago.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDelete(sub: SoftwareSubscription) {
+    if (
+      !window.confirm(
+        `¿Eliminar la suscripción "${sub.system_name}" (${sub.license_key})?`
+      )
+    ) {
+      return;
+    }
+
+    setBusyId(sub.id);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/subscriptions/${sub.id}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "No se pudo eliminar.");
+
+      setSubscriptions((prev) => prev.filter((s) => s.id !== sub.id));
+      setBanner({
+        type: "info",
+        text: `Suscripción "${sub.system_name}" eliminada.`,
+      });
+      router.refresh();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Error eliminando.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Suscripciones & Licencias de Software
+          </h1>
+          <p className="text-sm text-slate-500">
+            Alta de licencias, renovaciones, corte remoto vía{" "}
+            <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">
+              /api/license/status
+            </code>{" "}
+            y alertas por Telegram.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openCreateModal}
+          disabled={customers.length === 0}
+          className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + Nueva Suscripción
+        </button>
+      </div>
+
+      {customers.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600">
+          Crea al menos un cliente en{" "}
+          <Link href="/clientes" className="font-semibold text-blue-600 underline">
+            Clientes
+          </Link>{" "}
+          antes de emitir licencias de software.
+        </div>
+      )}
+
+      {banner && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm ${
+            banner.type === "error"
+              ? "border-rose-200 bg-rose-50 text-rose-800"
+              : "border-blue-200 bg-blue-50 text-blue-900"
+          }`}
+        >
+          <span>{banner.text}</span>
+          {banner.telegramUrl && (
+            <a
+              href={banner.telegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md bg-sky-600 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-700"
+            >
+              Abrir respaldo Telegram (t.me)
+            </a>
+          )}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
+          <span className="text-sm font-semibold text-slate-700">
+            {filtered.length} de {subscriptions.length} licencia(s)
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar cliente, sistema, licencia o instancia..."
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+            />
+            <select
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as SubscriptionStatus | "all")
+              }
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+            >
+              <option value="all">Todos los estados</option>
+              <option value="active">Activos</option>
+              <option value="due_soon">Por vencer</option>
+              <option value="past_due">Vencidos</option>
+              <option value="suspended">Suspendidos</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto p-4">
+          <table className="w-full min-w-[920px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+                <th className="pb-3 font-semibold">Sistema / Licencia</th>
+                <th className="pb-3 font-semibold">Cliente</th>
+                <th className="pb-3 font-semibold">Ciclo / Vencimiento</th>
+                <th className="pb-3 font-semibold">Saldo / Periodos</th>
+                <th className="pb-3 font-semibold">Estado</th>
+                <th className="pb-3 text-right font-semibold">Acciones</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((sub) => {
+                const style = STATUS_STYLES[sub.status];
+                const tgEvent =
+                  sub.status === "suspended"
+                    ? "subscription_suspended"
+                    : sub.status === "past_due"
+                      ? "subscription_past_due"
+                      : "subscription_due_soon";
+                const tgMessage = buildTelegramMessage(tgEvent, {
+                  customerName: sub.customer?.full_name ?? "Cliente",
+                  systemName: sub.system_name,
+                  amount:
+                    Number(sub.saldo_pendiente) > 0
+                      ? Number(sub.saldo_pendiente)
+                      : Number(sub.monthly_amount),
+                  dueDate: sub.next_due_date,
+                  pendingPeriods: Math.max(sub.periodos_pendientes, 1),
+                });
+                const tgUrl = sub.customer
+                  ? buildTelegramUrl({
+                      username: sub.customer.telegram_username,
+                      phone: sub.customer.phone,
+                      message: tgMessage,
+                    })
+                  : null;
+
+                return (
+                  <tr key={sub.id} className="hover:bg-slate-50/70">
+                    <td className="py-3.5 pr-3">
+                      <p className="font-semibold text-slate-900">
+                        {sub.system_name}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                        <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
+                          {sub.license_key}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => handleVerifyLicense(sub.license_key)}
+                          className="text-xs font-medium text-blue-600 hover:underline"
+                        >
+                          Probar API
+                        </button>
+                      </div>
+                      {sub.instance_id && (
+                        <p className="text-[11px] text-slate-500">
+                          Instancia: {sub.instance_id}
+                        </p>
+                      )}
+                    </td>
+
+                    <td className="py-3.5 pr-3">
+                      <p className="font-medium text-slate-800">
+                        {sub.customer?.full_name ?? "—"}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {sub.customer?.phone ?? ""}
+                      </p>
+                    </td>
+
+                    <td className="py-3.5 pr-3">
+                      <p className="font-medium text-slate-800">
+                        {sub.next_due_date}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        ${Number(sub.monthly_amount).toFixed(2)} ·{" "}
+                        {CYCLE_LABELS[sub.billing_cycle]} · Gracia:{" "}
+                        {sub.grace_days}d
+                      </p>
+                    </td>
+
+                    <td className="py-3.5 pr-3">
+                      <p
+                        className={`font-semibold ${
+                          Number(sub.saldo_pendiente) > 0
+                            ? "text-rose-600"
+                            : "text-emerald-700"
+                        }`}
+                      >
+                        ${Number(sub.saldo_pendiente).toFixed(2)}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {sub.periodos_pendientes} periodo(s)
+                      </p>
+                    </td>
+
+                    <td className="py-3.5 pr-3">
+                      <span
+                        className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
+                      >
+                        {style.label}
+                      </span>
+                    </td>
+
+                    <td className="py-3.5 text-right">
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayingSub(sub);
+                            setPayAmount(
+                              String(
+                                Number(sub.saldo_pendiente) > 0
+                                  ? sub.saldo_pendiente
+                                  : sub.monthly_amount
+                              )
+                            );
+                          }}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Cobrar
+                        </button>
+
+                        {sub.status !== "suspended" ? (
+                          <button
+                            type="button"
+                            disabled={busyId === sub.id}
+                            onClick={() => handleToggleService(sub, "suspend")}
+                            className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                          >
+                            Cortar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId === sub.id}
+                            onClick={() =>
+                              handleToggleService(sub, "reactivate")
+                            }
+                            className="rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            Reactivar
+                          </button>
+                        )}
+
+                        {tgUrl && (
+                          <a
+                            href={tgUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                          >
+                            Telegram
+                          </a>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(sub)}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Editar
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busyId === sub.id}
+                          onClick={() => handleDelete(sub)}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {filtered.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="py-10 text-center text-sm text-slate-500"
+                  >
+                    No hay suscripciones registradas todavía.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Modal Crear / Editar Suscripción */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleSaveSubscription}
+            className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                {editing ? "Editar Suscripción" : "Nueva Suscripción / Licencia"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Cliente *
+                </label>
+                <select
+                  required
+                  value={customerId}
+                  onChange={(e) => setCustomerId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  <option value="">-- Seleccionar cliente --</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name} ({c.phone})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Nombre del sistema / servicio *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={systemName}
+                  onChange={(e) => setSystemName(e.target.value)}
+                  placeholder="Ej. POS Facturación & Inventario"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  ID de instancia (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={instanceId}
+                  onChange={(e) => setInstanceId(e.target.value)}
+                  placeholder="Ej. pos-cliente-01"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Ciclo de facturación
+                </label>
+                <select
+                  value={billingCycle}
+                  onChange={(e) =>
+                    setBillingCycle(e.target.value as BillingCycle)
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  <option value="monthly">Mensual</option>
+                  <option value="quarterly">Trimestral</option>
+                  <option value="semiannual">Semestral</option>
+                  <option value="annual">Anual</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Monto por periodo (USD) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  value={monthlyAmount}
+                  onChange={(e) => setMonthlyAmount(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Próximo vencimiento *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={nextDueDate}
+                  onChange={(e) => setNextDueDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Días de gracia antes de corte
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={graceDays}
+                  onChange={(e) => setGraceDays(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Saldo pendiente actual (USD)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={saldoPendiente}
+                  onChange={(e) => setSaldoPendiente(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              {editing && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    Periodos pendientes
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={periodosPendientes}
+                    onChange={(e) => setPeriodosPendientes(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              )}
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Notas
+                </label>
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Detalles del servidor, sucursales o condiciones de soporte"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={busyId !== null}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {editing ? "Guardar Cambios" : "Crear Licencia"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Cobrar Suscripción */}
+      {payingSub && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleSubmitPayment}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">
+                Registrar Pago — {payingSub.system_name}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {payingSub.customer?.full_name} · Vence {payingSub.next_due_date}
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                Monto (USD) *
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={payAmount}
+                onChange={(e) => setPayAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                Método de pago
+              </label>
+              <select
+                value={payMethod}
+                onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                <option value="transferencia">Transferencia</option>
+                <option value="pago_movil">Pago Móvil</option>
+                <option value="efectivo">Efectivo</option>
+                <option value="zelle">Zelle</option>
+                <option value="binance">Binance / USDT</option>
+                <option value="tarjeta">Tarjeta</option>
+                <option value="otro">Otro</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                Referencia
+              </label>
+              <input
+                type="text"
+                value={payReference}
+                onChange={(e) => setPayReference(e.target.value)}
+                placeholder="Ej. Ref #884920"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                Nota
+              </label>
+              <input
+                type="text"
+                value={payNote}
+                onChange={(e) => setPayNote(e.target.value)}
+                placeholder="Renovación mensual"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPayingSub(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={busyId !== null}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Confirmar Pago
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </section>
+  );
+}
