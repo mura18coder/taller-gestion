@@ -9,6 +9,7 @@ import {
   buildTelegramMessage,
   sendTelegramWithDedupe,
 } from "@/lib/telegram";
+import { enforceSubscriptionAccess } from "@/lib/enforcement";
 import type { PaymentMethod } from "@/types/database";
 
 interface CreatePaymentBody {
@@ -130,6 +131,27 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (sub && sub.customer) {
+      // Si el pago liquidó la deuda y la suscripción está activa, reactivamos en Cloudflare/Vercel
+      if (
+        sub.status === "active" &&
+        sub.enforcement_provider &&
+        sub.enforcement_provider !== "none" &&
+        sub.enforcement_rule_id
+      ) {
+        await enforceSubscriptionAccess(
+          supabase,
+          {
+            id: sub.id,
+            system_name: sub.system_name,
+            enforcement_provider: sub.enforcement_provider,
+            enforcement_target: sub.enforcement_target,
+            enforcement_zone_id: sub.enforcement_zone_id,
+            enforcement_rule_id: sub.enforcement_rule_id,
+          },
+          "reactivate"
+        );
+      }
+
       if (isGoogleCalendarConfigured()) {
         const cal = await syncSubscriptionCalendarEvents(
           {

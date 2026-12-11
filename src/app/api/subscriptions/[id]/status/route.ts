@@ -10,6 +10,7 @@ import {
   isGoogleCalendarConfigured,
   syncSubscriptionCalendarEvents,
 } from "@/lib/google-calendar";
+import { enforceSubscriptionAccess } from "@/lib/enforcement";
 
 interface SubscriptionActionBody {
   action: "suspend" | "reactivate";
@@ -141,8 +142,33 @@ export async function PATCH(
       .eq("id", sub.id);
   }
 
+  // Ejecutar corte o reactivación remota en Cloudflare / Vercel si está configurado
+  const enforcement = await enforceSubscriptionAccess(
+    supabase,
+    {
+      id: sub.id,
+      system_name: sub.system_name,
+      enforcement_provider: sub.enforcement_provider,
+      enforcement_target: sub.enforcement_target,
+      enforcement_zone_id: sub.enforcement_zone_id,
+      enforcement_rule_id: sub.enforcement_rule_id,
+    },
+    body.action
+  );
+
+  const updatedSub = {
+    ...sub,
+    enforcement_rule_id: enforcement.ruleId,
+    enforcement_last_sync_at:
+      sub.enforcement_provider && sub.enforcement_provider !== "none"
+        ? new Date().toISOString()
+        : sub.enforcement_last_sync_at,
+    enforcement_last_error: enforcement.error ?? null,
+  };
+
   return NextResponse.json({
-    data: sub,
+    data: updatedSub,
     telegramFallbackUrl,
+    enforcement,
   });
 }

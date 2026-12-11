@@ -31,6 +31,8 @@ export type NotificationChannel =
 
 export type NotificationStatus = "sent" | "failed" | "skipped" | "manual_link";
 
+export type EnforcementProvider = "none" | "cloudflare" | "vercel";
+
 export interface IntakeChecklist {
   forro: boolean;
   sim: boolean;
@@ -123,6 +125,12 @@ export interface SoftwareSubscription {
   last_period_accrued_for: string | null;
   google_calendar_reminder_event_id: string | null;
   google_calendar_due_event_id: string | null;
+  enforcement_provider: EnforcementProvider;
+  enforcement_target: string | null;
+  enforcement_zone_id: string | null;
+  enforcement_rule_id: string | null;
+  enforcement_last_sync_at: string | null;
+  enforcement_last_error: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;

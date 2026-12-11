@@ -4,7 +4,11 @@ import {
   isGoogleCalendarConfigured,
   syncSubscriptionCalendarEvents,
 } from "@/lib/google-calendar";
-import type { BillingCycle, SubscriptionStatus } from "@/types/database";
+import type {
+  BillingCycle,
+  EnforcementProvider,
+  SubscriptionStatus,
+} from "@/types/database";
 
 interface CreateSubscriptionBody {
   customer_id: string;
@@ -18,6 +22,9 @@ interface CreateSubscriptionBody {
   periodos_pendientes?: number;
   saldo_pendiente?: number;
   status?: SubscriptionStatus;
+  enforcement_provider?: EnforcementProvider;
+  enforcement_target?: string | null;
+  enforcement_zone_id?: string | null;
   notes?: string | null;
 }
 
@@ -87,6 +94,9 @@ export async function POST(req: NextRequest) {
       periodos_pendientes: Math.max(Number(body.periodos_pendientes ?? 0), 0),
       saldo_pendiente: Math.max(Number(body.saldo_pendiente ?? 0), 0),
       status: body.status ?? "active",
+      enforcement_provider: body.enforcement_provider ?? "none",
+      enforcement_target: body.enforcement_target?.trim() || null,
+      enforcement_zone_id: body.enforcement_zone_id?.trim() || null,
       notes: body.notes?.trim() || null,
     })
     .select(SUB_SELECT)

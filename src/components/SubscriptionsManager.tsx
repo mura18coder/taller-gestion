@@ -8,6 +8,7 @@ import { SubscriptionPaymentModal } from "@/components/SubscriptionPaymentModal"
 import type {
   BillingCycle,
   Customer,
+  EnforcementProvider,
   LicenseStatusResponse,
   SoftwareSubscription,
   SubscriptionStatus,
@@ -83,6 +84,10 @@ export function SubscriptionsManager({
   const [graceDays, setGraceDays] = useState("5");
   const [saldoPendiente, setSaldoPendiente] = useState("0");
   const [periodosPendientes, setPeriodosPendientes] = useState("0");
+  const [enforcementProvider, setEnforcementProvider] =
+    useState<EnforcementProvider>("none");
+  const [enforcementTarget, setEnforcementTarget] = useState("");
+  const [enforcementZoneId, setEnforcementZoneId] = useState("");
   const [notes, setNotes] = useState("");
 
   // Modal cobrar
@@ -113,6 +118,9 @@ export function SubscriptionsManager({
     setGraceDays("5");
     setSaldoPendiente("0");
     setPeriodosPendientes("0");
+    setEnforcementProvider("none");
+    setEnforcementTarget("");
+    setEnforcementZoneId("");
     setNotes("");
     setBanner(null);
     setModalOpen(true);
@@ -129,6 +137,9 @@ export function SubscriptionsManager({
     setGraceDays(String(sub.grace_days));
     setSaldoPendiente(String(sub.saldo_pendiente));
     setPeriodosPendientes(String(sub.periodos_pendientes));
+    setEnforcementProvider(sub.enforcement_provider ?? "none");
+    setEnforcementTarget(sub.enforcement_target ?? "");
+    setEnforcementZoneId(sub.enforcement_zone_id ?? "");
     setNotes(sub.notes ?? "");
     setBanner(null);
     setModalOpen(true);
@@ -158,6 +169,11 @@ export function SubscriptionsManager({
           grace_days: Number(graceDays) || 0,
           saldo_pendiente: Number(saldoPendiente) || 0,
           periodos_pendientes: Number(periodosPendientes) || 0,
+          enforcement_provider: enforcementProvider,
+          enforcement_target:
+            enforcementProvider === "none" ? null : enforcementTarget || null,
+          enforcement_zone_id:
+            enforcementProvider === "none" ? null : enforcementZoneId || null,
           notes: notes || null,
         }),
       });
@@ -224,6 +240,12 @@ export function SubscriptionsManager({
       const json = (await res.json()) as {
         data?: SoftwareSubscription;
         telegramFallbackUrl?: string | null;
+        enforcement?: {
+          applied: boolean;
+          provider: EnforcementProvider;
+          message: string;
+          error?: string;
+        };
         error?: string;
       };
       if (!res.ok || !json.data) {
@@ -233,12 +255,19 @@ export function SubscriptionsManager({
       setSubscriptions((prev) =>
         prev.map((item) => (item.id === sub.id ? json.data! : item))
       );
+      const enfNote =
+        json.enforcement && json.enforcement.provider !== "none"
+          ? json.enforcement.error
+            ? ` ⚠️ ${json.enforcement.provider}: ${json.enforcement.error}`
+            : ` · ${json.enforcement.message}`
+          : "";
       setBanner({
-        type: "info",
-        text:
+        type: json.enforcement?.error ? "error" : "info",
+        text: `${
           action === "suspend"
             ? `Sistema "${sub.system_name}" SUSPENDIDO.`
-            : `Sistema "${sub.system_name}" REACTIVADO.`,
+            : `Sistema "${sub.system_name}" REACTIVADO.`
+        }${enfNote}`,
         telegramUrl: json.telegramFallbackUrl,
       });
       router.refresh();
@@ -442,6 +471,16 @@ export function SubscriptionsManager({
                   <code className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
                     {sub.license_key}
                   </code>
+                  {sub.enforcement_provider === "cloudflare" && (
+                    <span className="rounded bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+                      Cloudflare
+                    </span>
+                  )}
+                  {sub.enforcement_provider === "vercel" && (
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      Vercel WAF
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleVerifyLicense(sub.license_key)}
@@ -591,6 +630,16 @@ export function SubscriptionsManager({
                         <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
                           {sub.license_key}
                         </code>
+                        {sub.enforcement_provider === "cloudflare" && (
+                          <span className="rounded bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+                            Cloudflare
+                          </span>
+                        )}
+                        {sub.enforcement_provider === "vercel" && (
+                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            Vercel WAF
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleVerifyLicense(sub.license_key)}
@@ -599,6 +648,16 @@ export function SubscriptionsManager({
                           Probar API
                         </button>
                       </div>
+                      {sub.enforcement_target && (
+                        <p className="text-[11px] text-slate-500">
+                          Corte en: {sub.enforcement_target}
+                        </p>
+                      )}
+                      {sub.enforcement_last_error && (
+                        <p className="text-[11px] text-rose-600">
+                          Error corte: {sub.enforcement_last_error}
+                        </p>
+                      )}
                       {sub.instance_id && (
                         <p className="text-[11px] text-slate-500">
                           Instancia: {sub.instance_id}
@@ -883,6 +942,94 @@ export function SubscriptionsManager({
                   />
                 </div>
               )}
+
+              {/* Corte Remoto Automático (Cloudflare / Vercel) */}
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:col-span-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+                    Corte remoto automático (Cloudflare / Vercel)
+                  </label>
+                  <select
+                    value={enforcementProvider}
+                    onChange={(e) =>
+                      setEnforcementProvider(
+                        e.target.value as EnforcementProvider
+                      )
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="none">
+                      Solo API de licencia (/api/license/status)
+                    </option>
+                    <option value="cloudflare">
+                      Cloudflare (Redirección temporal a /suspendido)
+                    </option>
+                    <option value="vercel">
+                      Vercel (Regla Firewall WAF automática)
+                    </option>
+                  </select>
+                </div>
+
+                {enforcementProvider === "cloudflare" && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
+                        Dominio / Subdominio a cortar
+                      </label>
+                      <input
+                        type="text"
+                        value={enforcementTarget}
+                        onChange={(e) => setEnforcementTarget(e.target.value)}
+                        placeholder="pos.cliente.com (vacío = toda la zona)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
+                        Cloudflare Zone ID *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={enforcementZoneId}
+                        onChange={(e) => setEnforcementZoneId(e.target.value)}
+                        placeholder="Ej. 023e105f4ecef8ad9ca31a8372d0c353"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {enforcementProvider === "vercel" && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
+                        Vercel Project ID o Nombre *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={enforcementTarget}
+                        onChange={(e) => setEnforcementTarget(e.target.value)}
+                        placeholder="prj_xxxx o nombre-proyecto"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
+                        Vercel Team ID (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={enforcementZoneId}
+                        onChange={(e) => setEnforcementZoneId(e.target.value)}
+                        placeholder="Usa VERCEL_TEAM_ID por defecto"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">

@@ -74,6 +74,14 @@ DO $$ BEGIN
   );
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+DO $$ BEGIN
+  CREATE TYPE enforcement_provider_type AS ENUM (
+    'none',
+    'cloudflare',
+    'vercel'
+  );
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 -- ----------------------------------------------------------------------------
 -- 2. TABLA: customers
 -- ----------------------------------------------------------------------------
@@ -190,6 +198,15 @@ CREATE TABLE IF NOT EXISTS public.software_subscriptions (
   -- Sincronización con Google Calendar
   google_calendar_reminder_event_id TEXT,
   google_calendar_due_event_id TEXT,
+
+  -- Corte remoto automático (Cloudflare / Vercel)
+  enforcement_provider enforcement_provider_type NOT NULL DEFAULT 'none',
+  enforcement_target TEXT,
+  enforcement_zone_id TEXT,
+  enforcement_rule_id TEXT,
+  enforcement_last_sync_at TIMESTAMPTZ,
+  enforcement_last_error TEXT,
+
   notes TEXT,
 
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

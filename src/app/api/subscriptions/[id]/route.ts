@@ -5,7 +5,11 @@ import {
   isGoogleCalendarConfigured,
   syncSubscriptionCalendarEvents,
 } from "@/lib/google-calendar";
-import type { BillingCycle, SubscriptionStatus } from "@/types/database";
+import type {
+  BillingCycle,
+  EnforcementProvider,
+  SubscriptionStatus,
+} from "@/types/database";
 
 interface UpdateSubscriptionBody {
   customer_id?: string;
@@ -18,6 +22,9 @@ interface UpdateSubscriptionBody {
   periodos_pendientes?: number;
   saldo_pendiente?: number;
   status?: SubscriptionStatus;
+  enforcement_provider?: EnforcementProvider;
+  enforcement_target?: string | null;
+  enforcement_zone_id?: string | null;
   notes?: string | null;
 }
 
@@ -80,6 +87,12 @@ export async function PATCH(
   if (body.saldo_pendiente !== undefined)
     updates.saldo_pendiente = Math.max(Number(body.saldo_pendiente), 0);
   if (body.status !== undefined) updates.status = body.status;
+  if (body.enforcement_provider !== undefined)
+    updates.enforcement_provider = body.enforcement_provider;
+  if (body.enforcement_target !== undefined)
+    updates.enforcement_target = body.enforcement_target?.trim() || null;
+  if (body.enforcement_zone_id !== undefined)
+    updates.enforcement_zone_id = body.enforcement_zone_id?.trim() || null;
   if (body.notes !== undefined) updates.notes = body.notes?.trim() || null;
 
   const { data: sub, error } = await supabase

@@ -124,6 +124,12 @@ export function SubscriptionsAndDebtorsPanel({
       const json = (await res.json()) as {
         data?: SoftwareSubscription;
         telegramFallbackUrl?: string | null;
+        enforcement?: {
+          applied: boolean;
+          provider: string;
+          message: string;
+          error?: string;
+        };
         error?: string;
       };
 
@@ -135,12 +141,20 @@ export function SubscriptionsAndDebtorsPanel({
         prev.map((item) => (item.id === sub.id ? json.data! : item))
       );
 
+      const enfNote =
+        json.enforcement && json.enforcement.provider !== "none"
+          ? json.enforcement.error
+            ? ` ⚠️ ${json.enforcement.provider}: ${json.enforcement.error}`
+            : ` · ${json.enforcement.message}`
+          : "";
+
       setBanner({
-        type: "info",
-        text:
+        type: json.enforcement?.error ? "error" : "info",
+        text: `${
           action === "suspend"
-            ? `Sistema "${sub.system_name}" SUSPENDIDO. El endpoint /api/license/status ya devuelve active: false.`
-            : `Sistema "${sub.system_name}" REACTIVADO exitosamente.`,
+            ? `Sistema "${sub.system_name}" SUSPENDIDO.`
+            : `Sistema "${sub.system_name}" REACTIVADO exitosamente.`
+        }${enfNote}`,
         telegramUrl: json.telegramFallbackUrl,
       });
       router.refresh();

@@ -11,7 +11,8 @@ import {
   isGoogleCalendarConfigured,
   syncSubscriptionCalendarEvents,
 } from "@/lib/google-calendar";
-import type { SubscriptionStatus } from "@/types/database";
+import { enforceSubscriptionAccess } from "@/lib/enforcement";
+import type { EnforcementProvider, SubscriptionStatus } from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,10 @@ interface SubscriptionWithCustomer {
   last_period_accrued_for: string | null;
   google_calendar_reminder_event_id: string | null;
   google_calendar_due_event_id: string | null;
+  enforcement_provider: EnforcementProvider;
+  enforcement_target: string | null;
+  enforcement_zone_id: string | null;
+  enforcement_rule_id: string | null;
   customer: {
     id: string;
     full_name: string;
@@ -111,6 +116,10 @@ export async function GET(req: NextRequest) {
       last_period_accrued_for,
       google_calendar_reminder_event_id,
       google_calendar_due_event_id,
+      enforcement_provider,
+      enforcement_target,
+      enforcement_zone_id,
+      enforcement_rule_id,
       customer:customers ( id, full_name, phone, telegram_chat_id, telegram_username )
     `
     );
@@ -129,6 +138,7 @@ export async function GET(req: NextRequest) {
     processed: 0,
     updated: 0,
     suspendedNow: 0,
+    enforcedNow: 0,
     notificationsSent: 0,
     notificationsSkipped: 0,
     notificationsFailed: 0,
@@ -250,6 +260,32 @@ export async function GET(req: NextRequest) {
           continue;
         }
         report.updated += 1;
+      }
+
+      // 4.5 Aplicar corte remoto automático en Cloudflare / Vercel al pasar a suspended
+      if (
+        nextStatus === "suspended" &&
+        sub.enforcement_provider &&
+        sub.enforcement_provider !== "none" &&
+        !sub.enforcement_rule_id
+      ) {
+        const enf = await enforceSubscriptionAccess(
+          supabase,
+          {
+            id: sub.id,
+            system_name: sub.system_name,
+            enforcement_provider: sub.enforcement_provider,
+            enforcement_target: sub.enforcement_target,
+            enforcement_zone_id: sub.enforcement_zone_id,
+            enforcement_rule_id: sub.enforcement_rule_id,
+          },
+          "suspend"
+        );
+        if (enf.applied) {
+          report.enforcedNow += 1;
+        } else if (enf.error) {
+          report.errors.push(`Enforcement(${sub.id}): ${enf.error}`);
+        }
       }
 
       // 5. Enviar recordatorio al administrador por Telegram con deduplicación
