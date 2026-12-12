@@ -106,8 +106,12 @@ export function PaymentsManager({ initialPayments }: PaymentsManagerProps) {
       "Descuento USD",
       "Monto Cobrado USD",
     ];
-    const escape = (val: string | number | null | undefined) =>
-      `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const escape = (val: string | number | null | undefined) => {
+      const str = String(val ?? "");
+      // Prevenir CSV Formula Injection en Excel/LibreOffice
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
 
     const rows = filtered.map((p) => {
       const tipo = p.repair_order_id ? "Reparacion" : "Suscripcion";

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { advanceBillingDateIso } from "@/lib/date-utils";
 import type {
   BillingCycle,
   PaymentMethod,
@@ -18,13 +19,6 @@ interface SubscriptionPaymentModalProps {
   }) => void;
   onError: (message: string) => void;
 }
-
-const CYCLE_MONTHS: Record<BillingCycle, number> = {
-  monthly: 1,
-  quarterly: 3,
-  semiannual: 6,
-  annual: 12,
-};
 
 const CYCLE_UNIT_LABEL: Record<BillingCycle, string> = {
   monthly: "mes(es)",
@@ -45,10 +39,7 @@ function previewNextDueDate(
       ? todayIso
       : sub.next_due_date;
 
-  const [y, m, d] = baseIso.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  date.setUTCMonth(date.getUTCMonth() + CYCLE_MONTHS[sub.billing_cycle] * periodsCovered);
-  return date.toISOString().slice(0, 10);
+  return advanceBillingDateIso(baseIso, sub.billing_cycle, periodsCovered);
 }
 
 export function SubscriptionPaymentModal({

@@ -12,7 +12,17 @@ import {
   syncSubscriptionCalendarEvents,
 } from "@/lib/google-calendar";
 import { enforceSubscriptionAccess } from "@/lib/enforcement";
-import type { EnforcementProvider, SubscriptionStatus } from "@/types/database";
+import {
+  addDaysToIsoDate,
+  advanceBillingDateIso,
+  diffDaysUtc,
+  getTodayInTimeZone,
+} from "@/lib/date-utils";
+import type {
+  BillingCycle,
+  EnforcementProvider,
+  SubscriptionStatus,
+} from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +33,7 @@ interface SubscriptionWithCustomer {
   customer_id: string;
   system_name: string;
   monthly_amount: number;
-  billing_cycle: string;
+  billing_cycle: BillingCycle;
   next_due_date: string;
   grace_days: number;
   periodos_pendientes: number;
@@ -62,21 +72,6 @@ function isAuthorizedCron(req: NextRequest): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function diffDaysUtc(fromIsoDate: string, toIsoDate: string): number {
-  const [y1, m1, d1] = fromIsoDate.split("-").map(Number);
-  const [y2, m2, d2] = toIsoDate.split("-").map(Number);
-  const utc1 = Date.UTC(y1, m1 - 1, d1);
-  const utc2 = Date.UTC(y2, m2 - 1, d2);
-  return Math.floor((utc2 - utc1) / (1000 * 60 * 60 * 24));
-}
-
-function addDaysToIsoDate(isoDate: string, days: number): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
 /**
  * GET /api/cron/check-renewals
  * Job diario (Vercel Cron / Supabase pg_cron / GitHub Actions) protegido por CRON_SECRET.
@@ -96,7 +91,7 @@ export async function GET(req: NextRequest) {
   }
 
   const supabase = createAdminClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getTodayInTimeZone();
 
   const { data: rows, error } = await supabase
     .from("software_subscriptions")
@@ -161,11 +156,24 @@ export async function GET(req: NextRequest) {
       let nextSuspendedAt = sub.suspended_at;
       let suspensionReason: string | undefined;
 
-      // 1. Acumular cuota del periodo vencido exactamente una vez por fecha de vencimiento
-      if (daysPastDue >= 1 && sub.last_period_accrued_for !== sub.next_due_date) {
-        nextPeriodos += 1;
-        nextSaldo = Number((nextSaldo + Number(sub.monthly_amount)).toFixed(2));
-        nextAccruedFor = sub.next_due_date;
+      // 1. Acumular cuotas vencidas (soporta múltiples ciclos impagos de forma idempotente)
+      if (daysPastDue >= 1) {
+        let candidatePeriod = nextAccruedFor
+          ? advanceBillingDateIso(nextAccruedFor, sub.billing_cycle, 1)
+          : sub.next_due_date;
+        let guard = 0;
+
+        while (diffDaysUtc(candidatePeriod, today) >= 1 && guard < 24) {
+          nextPeriodos += 1;
+          nextSaldo = Number((nextSaldo + Number(sub.monthly_amount)).toFixed(2));
+          nextAccruedFor = candidatePeriod;
+          candidatePeriod = advanceBillingDateIso(
+            candidatePeriod,
+            sub.billing_cycle,
+            1
+          );
+          guard += 1;
+        }
       }
 
       // 2. Calcular transición de estado

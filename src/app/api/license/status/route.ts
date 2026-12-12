@@ -1,5 +1,7 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
+import { diffDaysUtc, getTodayInTimeZone } from "@/lib/date-utils";
 import type { LicenseStatusResponse, SubscriptionStatus } from "@/types/database";
 
 export const dynamic = "force-dynamic";
@@ -10,14 +12,6 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type, x-license-secret",
   "Cache-Control": "no-store, max-age=0",
 };
-
-function diffDaysUtc(fromIsoDate: string, toIsoDate: string): number {
-  const [y1, m1, d1] = fromIsoDate.split("-").map(Number);
-  const [y2, m2, d2] = toIsoDate.split("-").map(Number);
-  const utc1 = Date.UTC(y1, m1 - 1, d1);
-  const utc2 = Date.UTC(y2, m2 - 1, d2);
-  return Math.floor((utc2 - utc1) / (1000 * 60 * 60 * 24));
-}
 
 async function resolveLicenseStatus(
   licenseKey: string | null,
@@ -79,7 +73,7 @@ async function resolveLicenseStatus(
     };
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getTodayInTimeZone();
   const daysPastDue = diffDaysUtc(sub.next_due_date, today);
 
   // Evaluación efectiva: incluso antes del cron nocturno, respeta suspensión explícita
@@ -122,8 +116,11 @@ async function resolveLicenseStatus(
 function validateClientSecret(req: NextRequest): boolean {
   const configuredSecret = process.env.LICENSE_API_CLIENT_SECRET;
   if (!configuredSecret) return true;
-  const provided = req.headers.get("x-license-secret");
-  return provided === configuredSecret;
+  const provided = req.headers.get("x-license-secret") ?? "";
+  const a = Buffer.from(provided);
+  const b = Buffer.from(configuredSecret);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 export async function OPTIONS() {

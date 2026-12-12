@@ -231,6 +231,8 @@ CREATE TABLE IF NOT EXISTS public.payments (
   amount NUMERIC(12, 2) NOT NULL CHECK (amount >= 0),
   discount NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (discount >= 0),
   periods_covered INTEGER NOT NULL DEFAULT 1 CHECK (periods_covered >= 1),
+  previous_next_due_date DATE,
+  previous_status subscription_status_type,
   payment_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   payment_method payment_method_type NOT NULL DEFAULT 'efectivo',
   reference TEXT,
@@ -379,6 +381,7 @@ DECLARE
   v_repair_billed NUMERIC(12, 2);
   v_repair_profit NUMERIC(12, 2);
   v_repair_pending NUMERIC(12, 2);
+  v_repair_discounts NUMERIC(12, 2);
   v_sub_paid NUMERIC(12, 2);
   v_sub_pending NUMERIC(12, 2);
 BEGIN
@@ -395,6 +398,12 @@ BEGIN
   FROM public.repair_orders
   WHERE customer_id = p_customer_id;
 
+  SELECT COALESCE(SUM(discount), 0)
+  INTO v_repair_discounts
+  FROM public.payments
+  WHERE customer_id = p_customer_id
+    AND repair_order_id IS NOT NULL;
+
   SELECT COALESCE(SUM(amount), 0)
   INTO v_sub_paid
   FROM public.payments
@@ -410,7 +419,7 @@ BEGIN
   SET
     repair_orders_count = v_repair_count,
     total_billed = v_repair_billed + v_sub_paid + v_sub_pending,
-    total_profit = v_repair_profit + v_sub_paid,
+    total_profit = (v_repair_profit - v_repair_discounts) + v_sub_paid,
     pending_balance = v_repair_pending + v_sub_pending,
     updated_at = NOW()
   WHERE id = p_customer_id;
@@ -452,7 +461,7 @@ CREATE TRIGGER trg_subscriptions_customer_metrics
   AFTER INSERT OR UPDATE OR DELETE ON public.software_subscriptions
   FOR EACH ROW EXECUTE FUNCTION public.fn_trg_refresh_customer_metrics();
 
--- 7.5 Aplicar pagos a órdenes de reparación y suscripciones
+-- 7.5 Aplicar pagos a órdenes de reparación y suscripciones (multimensual, descuentos y reversión)
 CREATE OR REPLACE FUNCTION public.fn_apply_payment_effect()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -462,36 +471,37 @@ AS $$
 DECLARE
   v_order_id UUID;
   v_sub_id UUID;
-  v_total_paid NUMERIC(12, 2);
-  v_delta NUMERIC(12, 2);
+  v_total_credited NUMERIC(12, 2);
+  v_credit_delta NUMERIC(12, 2);
   v_sub RECORD;
   v_new_balance NUMERIC(12, 2);
   v_new_periods INTEGER;
   v_next_due DATE;
+  v_next_status subscription_status_type;
+  v_advance_count INTEGER;
+  v_i INTEGER;
 BEGIN
   v_order_id := COALESCE(NEW.repair_order_id, OLD.repair_order_id);
   v_sub_id := COALESCE(NEW.subscription_id, OLD.subscription_id);
 
-  -- Caso A: Pago aplicado a una orden de reparación (recalculado exacto por SUM)
   IF v_order_id IS NOT NULL THEN
-    SELECT COALESCE(SUM(amount), 0)
-    INTO v_total_paid
+    SELECT COALESCE(SUM(amount + discount), 0)
+    INTO v_total_credited
     FROM public.payments
     WHERE repair_order_id = v_order_id;
 
     UPDATE public.repair_orders
-    SET monto_pagado = v_total_paid
+    SET monto_pagado = v_total_credited
     WHERE id = v_order_id;
   END IF;
 
-  -- Caso B: Pago aplicado a una suscripción de software
   IF v_sub_id IS NOT NULL THEN
     IF TG_OP = 'INSERT' THEN
-      v_delta := NEW.amount;
+      v_credit_delta := NEW.amount + NEW.discount;
     ELSIF TG_OP = 'UPDATE' THEN
-      v_delta := NEW.amount - OLD.amount;
+      v_credit_delta := (NEW.amount + NEW.discount) - (OLD.amount + OLD.discount);
     ELSIF TG_OP = 'DELETE' THEN
-      v_delta := -OLD.amount;
+      v_credit_delta := -(OLD.amount + OLD.discount);
     END IF;
 
     SELECT * INTO v_sub
@@ -500,43 +510,78 @@ BEGIN
     FOR UPDATE;
 
     IF FOUND THEN
-      v_new_balance := GREATEST(v_sub.saldo_pendiente - v_delta, 0);
-      v_new_periods := CASE
-        WHEN v_sub.monthly_amount > 0 THEN CEIL(v_new_balance / v_sub.monthly_amount)::INTEGER
-        ELSE 0
-      END;
-
       v_next_due := v_sub.next_due_date;
+      v_next_status := v_sub.status;
 
-      -- Si liquidó la deuda o pagó por adelantado el periodo actual, avanza next_due_date
-      IF v_delta > 0 AND v_new_balance = 0 THEN
-        IF v_next_due <= CURRENT_DATE OR v_sub.saldo_pendiente = 0 THEN
-          v_next_due := public.fn_advance_billing_date(
-            GREATEST(v_next_due, CURRENT_DATE),
-            v_sub.billing_cycle
-          );
+      IF TG_OP = 'DELETE' THEN
+        IF OLD.previous_next_due_date IS NOT NULL THEN
+          v_next_due := OLD.previous_next_due_date;
         END IF;
-      END IF;
+        IF OLD.previous_status IS NOT NULL THEN
+          v_next_status := OLD.previous_status;
+        END IF;
 
-      UPDATE public.software_subscriptions
-      SET
-        saldo_pendiente = v_new_balance,
-        periodos_pendientes = v_new_periods,
-        next_due_date = v_next_due,
-        last_paid_at = CASE WHEN v_delta > 0 THEN COALESCE(NEW.payment_date, NOW()) ELSE last_paid_at END,
-        status = CASE
-          WHEN v_delta > 0 AND v_new_balance = 0 THEN 'active'::subscription_status_type
-          ELSE status
-        END,
-        suspended_at = CASE
-          WHEN v_delta > 0 AND v_new_balance = 0 THEN NULL
-          ELSE suspended_at
-        END,
-        suspension_reason = CASE
-          WHEN v_delta > 0 AND v_new_balance = 0 THEN NULL
-          ELSE suspension_reason
-        END
-      WHERE id = v_sub_id;
+        IF OLD.previous_status = 'active' AND v_sub.saldo_pendiente = 0 THEN
+          v_new_balance := 0;
+        ELSE
+          v_new_balance := GREATEST(v_sub.saldo_pendiente + (OLD.amount + OLD.discount), 0);
+        END IF;
+
+        v_new_periods := CASE
+          WHEN v_sub.monthly_amount > 0 THEN CEIL(v_new_balance / v_sub.monthly_amount)::INTEGER
+          ELSE 0
+        END;
+
+        UPDATE public.software_subscriptions
+        SET
+          saldo_pendiente = v_new_balance,
+          periodos_pendientes = v_new_periods,
+          next_due_date = v_next_due,
+          status = v_next_status
+        WHERE id = v_sub_id;
+      ELSE
+        v_new_balance := GREATEST(v_sub.saldo_pendiente - v_credit_delta, 0);
+        v_new_periods := CASE
+          WHEN v_sub.monthly_amount > 0 THEN CEIL(v_new_balance / v_sub.monthly_amount)::INTEGER
+          ELSE 0
+        END;
+
+        IF v_credit_delta > 0 AND v_new_balance = 0 THEN
+          v_advance_count := GREATEST(COALESCE(NEW.periods_covered, 1), 1);
+
+          IF v_next_due <= CURRENT_DATE OR v_sub.saldo_pendiente = 0 OR v_advance_count > 1 THEN
+            IF v_sub.periodos_pendientes = 0 AND v_next_due < CURRENT_DATE THEN
+              v_next_due := CURRENT_DATE;
+            END IF;
+
+            FOR v_i IN 1..v_advance_count LOOP
+              v_next_due := public.fn_advance_billing_date(
+                v_next_due,
+                v_sub.billing_cycle
+              );
+            END LOOP;
+          END IF;
+
+          v_next_status := 'active'::subscription_status_type;
+        END IF;
+
+        UPDATE public.software_subscriptions
+        SET
+          saldo_pendiente = v_new_balance,
+          periodos_pendientes = v_new_periods,
+          next_due_date = v_next_due,
+          last_paid_at = CASE WHEN v_credit_delta > 0 THEN COALESCE(NEW.payment_date, NOW()) ELSE last_paid_at END,
+          status = v_next_status,
+          suspended_at = CASE
+            WHEN v_credit_delta > 0 AND v_new_balance = 0 THEN NULL
+            ELSE suspended_at
+          END,
+          suspension_reason = CASE
+            WHEN v_credit_delta > 0 AND v_new_balance = 0 THEN NULL
+            ELSE suspension_reason
+          END
+        WHERE id = v_sub_id;
+      END IF;
     END IF;
   END IF;
 
@@ -605,10 +650,21 @@ WHERE (COALESCE(r.repair_debt, 0) + COALESCE(s.subscription_debt, 0)) > 0
 ORDER BY total_debt DESC;
 
 -- ----------------------------------------------------------------------------
--- 9. ROW LEVEL SECURITY (RLS) - Políticas base para personal autenticado
--- Nota: service_role omite RLS automáticamente (usado por Cron y License API).
--- En entornos multi-sucursal, añade una columna organization_id y filtra por JWT claim.
+-- 9. ROW LEVEL SECURITY (RLS) - Restringido a personal autorizado en staff_users
 -- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.staff_users (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'admin',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.staff_users ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "staff_users_read_own" ON public.staff_users;
+CREATE POLICY "staff_users_read_own" ON public.staff_users
+  FOR SELECT TO authenticated
+  USING (user_id = (SELECT auth.uid()));
+
 ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.repair_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.software_subscriptions ENABLE ROW LEVEL SECURITY;
@@ -618,29 +674,29 @@ ALTER TABLE public.notification_logs ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "staff_all_customers" ON public.customers;
 CREATE POLICY "staff_all_customers" ON public.customers
   FOR ALL TO authenticated
-  USING (TRUE)
-  WITH CHECK (TRUE);
+  USING (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())));
 
 DROP POLICY IF EXISTS "staff_all_repair_orders" ON public.repair_orders;
 CREATE POLICY "staff_all_repair_orders" ON public.repair_orders
   FOR ALL TO authenticated
-  USING (TRUE)
-  WITH CHECK (TRUE);
+  USING (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())));
 
 DROP POLICY IF EXISTS "staff_all_subscriptions" ON public.software_subscriptions;
 CREATE POLICY "staff_all_subscriptions" ON public.software_subscriptions
   FOR ALL TO authenticated
-  USING (TRUE)
-  WITH CHECK (TRUE);
+  USING (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())));
 
 DROP POLICY IF EXISTS "staff_all_payments" ON public.payments;
 CREATE POLICY "staff_all_payments" ON public.payments
   FOR ALL TO authenticated
-  USING (TRUE)
-  WITH CHECK (TRUE);
+  USING (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())));
 
 DROP POLICY IF EXISTS "staff_all_notification_logs" ON public.notification_logs;
 CREATE POLICY "staff_all_notification_logs" ON public.notification_logs
   FOR ALL TO authenticated
-  USING (TRUE)
-  WITH CHECK (TRUE);
+  USING (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.staff_users su WHERE su.user_id = (SELECT auth.uid())));

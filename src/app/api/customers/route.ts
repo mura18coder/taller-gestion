@@ -18,7 +18,9 @@ export async function GET(req: NextRequest) {
   if (unauthorizedResponse) return unauthorizedResponse;
 
   const { searchParams } = new URL(req.url);
-  const q = searchParams.get("q")?.trim();
+  const rawQ = searchParams.get("q")?.trim() ?? "";
+  // Sanitizar caracteres de control de filtros PostgREST
+  const q = rawQ.replace(/[,()*\\"']/g, "").slice(0, 100);
 
   let query = supabase
     .from("customers")

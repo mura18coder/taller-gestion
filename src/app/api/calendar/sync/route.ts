@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/calendar/sync
- * Sincroniza todas las suscripciones (recordatorio 3 días antes + día de vencimiento)
+ * Sincroniza todas las suscripciones (recordatorio 5 días antes + día de corte)
  * y órdenes de reparación con fecha estimada en Google Calendar.
  * Opcionalmente envía un resumen de próximos vencimientos a tu Telegram personal.
  */

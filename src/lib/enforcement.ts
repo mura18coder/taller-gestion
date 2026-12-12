@@ -19,6 +19,10 @@ export interface EnforcementResult {
   error?: string;
 }
 
+const FETCH_TIMEOUT_MS = 10_000;
+const HOSTNAME_REGEX =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
 function getSuspendPageUrl(systemName: string): string {
   const baseUrl = (
     process.env.NEXT_PUBLIC_APP_URL || "https://taller-gestion-alpha.vercel.app"
@@ -83,7 +87,11 @@ async function applyCloudflareEnforcement(
   try {
     // 1. Obtener reglas actuales de Dynamic Redirect de la zona
     let existingRules: CloudflareRule[] = [];
-    const getRes = await fetch(endpoint, { method: "GET", headers });
+    const getRes = await fetch(endpoint, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
 
     if (getRes.ok) {
       const getData = (await getRes.json()) as {
@@ -118,11 +126,22 @@ async function applyCloudflareEnforcement(
       const cleanHost = sub.enforcement_target
         ?.trim()
         .replace(/^https?:\/\//i, "")
-        .replace(/\/.*$/, "");
+        .replace(/\/.*$/, "")
+        .toLowerCase();
 
-      const expression = cleanHost
-        ? `(http.host eq "${cleanHost}")`
-        : "true";
+      if (!cleanHost || !HOSTNAME_REGEX.test(cleanHost)) {
+        return {
+          applied: false,
+          provider: "cloudflare",
+          action,
+          ruleId: sub.enforcement_rule_id ?? null,
+          message: "Dominio inválido para Cloudflare.",
+          error:
+            "Debes indicar un dominio/subdominio válido (ej. pos.cliente.com) para evitar bloquear toda la zona.",
+        };
+      }
+
+      const expression = `(http.host eq "${cleanHost}")`;
 
       nextRules.push({
         ref: ruleRef,
@@ -149,6 +168,7 @@ async function applyCloudflareEnforcement(
     const putRes = await fetch(endpoint, {
       method: "PUT",
       headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       body: JSON.stringify({
         name: "default",
         description: "Reglas de redirección gestionadas por Taller Gestión",
@@ -253,7 +273,11 @@ async function applyVercelEnforcement(
 
       // Si no teníamos guardado el ID, lo buscamos por nombre en la config actual
       if (!ruleIdToRemove) {
-        const getRes = await fetch(endpoint, { method: "GET", headers });
+        const getRes = await fetch(endpoint, {
+          method: "GET",
+          headers,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
         if (getRes.ok) {
           const getData = (await getRes.json()) as {
             active?: { rules?: Array<{ id: string; name: string }> };
@@ -278,6 +302,7 @@ async function applyVercelEnforcement(
       const delRes = await fetch(endpoint, {
         method: "PATCH",
         headers,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         body: JSON.stringify({
           action: "rules.remove",
           id: ruleIdToRemove,
@@ -328,6 +353,7 @@ async function applyVercelEnforcement(
     let patchRes = await fetch(endpoint, {
       method: "PATCH",
       headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       body: JSON.stringify(
         buildRulePayload({
           action: "redirect",
@@ -347,6 +373,7 @@ async function applyVercelEnforcement(
       patchRes = await fetch(endpoint, {
         method: "PATCH",
         headers,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         body: JSON.stringify(buildRulePayload({ action: "deny" })),
       });
     }

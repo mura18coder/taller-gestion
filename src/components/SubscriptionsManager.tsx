@@ -974,13 +974,14 @@ export function SubscriptionsManager({
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
-                        Dominio / Subdominio a cortar
+                        Dominio / Subdominio a cortar *
                       </label>
                       <input
                         type="text"
+                        required
                         value={enforcementTarget}
                         onChange={(e) => setEnforcementTarget(e.target.value)}
-                        placeholder="pos.cliente.com (vacío = toda la zona)"
+                        placeholder="Ej. pos.cliente.com"
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
                       />
                     </div>

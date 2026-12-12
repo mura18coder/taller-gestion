@@ -83,9 +83,24 @@ export async function POST(req: NextRequest) {
 
   const hasOrder = Boolean(body.repair_order_id);
   const hasSub = Boolean(body.subscription_id);
-  const amount = Math.max(Number(body.amount ?? 0), 0);
-  const discount = Math.max(Number(body.discount ?? 0), 0);
-  const periodsCovered = Math.max(Math.floor(Number(body.periods_covered ?? 1)), 1);
+  const rawAmount = Number(body.amount ?? 0);
+  const rawDiscount = Number(body.discount ?? 0);
+  const rawPeriods = Number(body.periods_covered ?? 1);
+
+  if (
+    !Number.isFinite(rawAmount) ||
+    !Number.isFinite(rawDiscount) ||
+    !Number.isFinite(rawPeriods)
+  ) {
+    return NextResponse.json(
+      { error: "Los valores numéricos de monto, descuento o periodos no son válidos." },
+      { status: 400 }
+    );
+  }
+
+  const amount = Math.max(rawAmount, 0);
+  const discount = Math.max(rawDiscount, 0);
+  const periodsCovered = Math.max(Math.floor(rawPeriods), 1);
 
   if (!body.customer_id || hasOrder === hasSub || !(amount + discount > 0)) {
     return NextResponse.json(
@@ -97,6 +112,40 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Verificar pertenencia al cliente y capturar snapshot previo si es suscripción
+  let previousNextDueDate: string | null = null;
+  let previousStatus: string | null = null;
+
+  if (body.repair_order_id) {
+    const { data: orderOwner } = await supabase
+      .from("repair_orders")
+      .select("id, customer_id")
+      .eq("id", body.repair_order_id)
+      .maybeSingle();
+
+    if (!orderOwner || orderOwner.customer_id !== body.customer_id) {
+      return NextResponse.json(
+        { error: "La orden de reparación no existe o no pertenece al cliente indicado." },
+        { status: 400 }
+      );
+    }
+  } else if (body.subscription_id) {
+    const { data: subOwner } = await supabase
+      .from("software_subscriptions")
+      .select("id, customer_id, next_due_date, status")
+      .eq("id", body.subscription_id)
+      .maybeSingle();
+
+    if (!subOwner || subOwner.customer_id !== body.customer_id) {
+      return NextResponse.json(
+        { error: "La suscripción no existe o no pertenece al cliente indicado." },
+        { status: 400 }
+      );
+    }
+    previousNextDueDate = subOwner.next_due_date;
+    previousStatus = subOwner.status;
+  }
+
   const { data: payment, error: insertError } = await supabase
     .from("payments")
     .insert({
@@ -106,6 +155,8 @@ export async function POST(req: NextRequest) {
       amount: Number(amount.toFixed(2)),
       discount: Number(discount.toFixed(2)),
       periods_covered: body.subscription_id ? periodsCovered : 1,
+      previous_next_due_date: previousNextDueDate,
+      previous_status: previousStatus,
       payment_method: body.payment_method ?? "efectivo",
       payment_date: body.payment_date ?? new Date().toISOString(),
       reference: body.reference?.trim() || null,
@@ -123,6 +174,9 @@ export async function POST(req: NextRequest) {
 
   // Si fue un pago de suscripción, sincronizamos Google Calendar con el nuevo next_due_date
   // y opcionalmente enviamos confirmación de reactivación por Telegram.
+  let enforcementResult = null;
+  let calendarErrors: string[] = [];
+
   if (body.subscription_id) {
     const { data: sub } = await supabase
       .from("software_subscriptions")
@@ -138,7 +192,7 @@ export async function POST(req: NextRequest) {
         sub.enforcement_provider !== "none" &&
         sub.enforcement_rule_id
       ) {
-        await enforceSubscriptionAccess(
+        enforcementResult = await enforceSubscriptionAccess(
           supabase,
           {
             id: sub.id,
@@ -167,6 +221,7 @@ export async function POST(req: NextRequest) {
           },
           sub.customer
         );
+        calendarErrors = cal.errors;
 
         await supabase
           .from("software_subscriptions")
@@ -203,5 +258,12 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ data: payment }, { status: 201 });
+  return NextResponse.json(
+    {
+      data: payment,
+      enforcement: enforcementResult,
+      calendarErrors,
+    },
+    { status: 201 }
+  );
 }
