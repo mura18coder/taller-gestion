@@ -30,22 +30,37 @@ function getSuspendPageUrl(systemName: string): string {
   return `${baseUrl}/suspendido?sistema=${encodeURIComponent(systemName)}`;
 }
 
-function makeRuleRef(subscriptionId: string): string {
-  return `taller_suspend_${subscriptionId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 20)}`;
+// ============================================================================
+// CLOUDFLARE: Workers Routes (/zones/{zoneId}/workers/routes)
+// Mantiene la URL del cliente, devuelve HTTP 503 (amigable con SEO) y es atómico.
+// Requiere permiso de token: Zone -> Workers Routes -> Edit
+// ============================================================================
+interface CloudflareWorkerRoute {
+  id: string;
+  pattern: string;
+  script?: string;
 }
 
-// ============================================================================
-// CLOUDFLARE: Dynamic Redirect Rules (http_request_dynamic_redirect)
-// Funciona en el plan GRATUITO de Cloudflare y redirige a /suspendido.
-// ============================================================================
-interface CloudflareRule {
-  id?: string;
-  ref?: string;
-  action: string;
-  action_parameters?: Record<string, unknown>;
-  expression: string;
-  description?: string;
-  enabled?: boolean;
+function buildWorkerRoutePattern(rawTarget: string): string | null {
+  const cleaned = rawTarget
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/\*?$/, "")
+    .replace(/\/.*$/, "")
+    .toLowerCase();
+
+  // Acepta dominio limpio (cliente.com / pos.cliente.com) o con comodín (*cliente.com)
+  const hostWithoutWildcard = cleaned.replace(/^\*\.?/, "");
+  if (!hostWithoutWildcard || !HOSTNAME_REGEX.test(hostWithoutWildcard)) {
+    return null;
+  }
+
+  // Si ya trae '*' lo respetamos; si es dominio raíz (2 etiquetas ej. ejemplo.com) usamos *ejemplo.com/* para cubrir apex + www
+  if (cleaned.startsWith("*")) {
+    return `${cleaned}/*`;
+  }
+  const labels = hostWithoutWildcard.split(".");
+  return labels.length === 2 ? `*${hostWithoutWildcard}/*` : `${hostWithoutWildcard}/*`;
 }
 
 async function applyCloudflareEnforcement(
@@ -54,6 +69,9 @@ async function applyCloudflareEnforcement(
 ): Promise<EnforcementResult> {
   const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
   const zoneId = sub.enforcement_zone_id?.trim();
+  const workerName =
+    process.env.CLOUDFLARE_MAINTENANCE_WORKER?.trim() ||
+    "mantenimiento-clientes";
 
   if (!token) {
     return {
@@ -77,138 +95,157 @@ async function applyCloudflareEnforcement(
     };
   }
 
-  const endpoint = `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/rulesets/phases/http_request_dynamic_redirect/entrypoint`;
+  const baseEndpoint = `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/workers/routes`;
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
   };
-  const ruleRef = sub.enforcement_rule_id?.trim() || makeRuleRef(sub.id);
 
   try {
-    // 1. Obtener reglas actuales de Dynamic Redirect de la zona
-    let existingRules: CloudflareRule[] = [];
-    const getRes = await fetch(endpoint, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    if (action === "reactivate") {
+      let routeIdToDelete = sub.enforcement_rule_id?.trim() || null;
 
-    if (getRes.ok) {
-      const getData = (await getRes.json()) as {
-        success?: boolean;
-        result?: { rules?: CloudflareRule[] };
-      };
-      existingRules = getData.result?.rules ?? [];
-    } else if (getRes.status !== 404) {
-      const errData = (await getRes.json().catch(() => ({}))) as {
-        errors?: Array<{ message?: string }>;
-      };
-      const errMsg =
-        errData.errors?.[0]?.message ?? `Cloudflare GET HTTP ${getRes.status}`;
-      return {
-        applied: false,
-        provider: "cloudflare",
-        action,
-        ruleId: sub.enforcement_rule_id ?? null,
-        message: "Error consultando reglas de Cloudflare.",
-        error: errMsg,
-      };
-    }
+      // Si no había ID guardado, buscamos la ruta por patrón + script
+      if (!routeIdToDelete && sub.enforcement_target) {
+        const expectedPattern = buildWorkerRoutePattern(sub.enforcement_target);
+        if (expectedPattern) {
+          const listRes = await fetch(baseEndpoint, {
+            method: "GET",
+            headers,
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          });
+          if (listRes.ok) {
+            const listData = (await listRes.json()) as {
+              result?: CloudflareWorkerRoute[];
+            };
+            const found = (listData.result ?? []).find(
+              (r) => r.pattern === expectedPattern && r.script === workerName
+            );
+            if (found) routeIdToDelete = found.id;
+          }
+        }
+      }
 
-    // 2. Filtrar cualquier regla previa de esta misma suscripción
-    const otherRules = existingRules.filter(
-      (r) => r.ref !== ruleRef && r.id !== sub.enforcement_rule_id
-    );
+      if (!routeIdToDelete) {
+        return {
+          applied: true,
+          provider: "cloudflare",
+          action,
+          ruleId: null,
+          message: "No había ruta de mantenimiento activa en Cloudflare.",
+        };
+      }
 
-    const nextRules: CloudflareRule[] = [...otherRules];
+      const delRes = await fetch(
+        `${baseEndpoint}/${encodeURIComponent(routeIdToDelete)}`,
+        {
+          method: "DELETE",
+          headers,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        }
+      );
 
-    if (action === "suspend") {
-      const cleanHost = sub.enforcement_target
-        ?.trim()
-        .replace(/^https?:\/\//i, "")
-        .replace(/\/.*$/, "")
-        .toLowerCase();
-
-      if (!cleanHost || !HOSTNAME_REGEX.test(cleanHost)) {
+      if (!delRes.ok && delRes.status !== 404) {
+        const errData = (await delRes.json().catch(() => ({}))) as {
+          errors?: Array<{ message?: string }>;
+        };
         return {
           applied: false,
           provider: "cloudflare",
           action,
-          ruleId: sub.enforcement_rule_id ?? null,
-          message: "Dominio inválido para Cloudflare.",
+          ruleId: routeIdToDelete,
+          message: "No se pudo eliminar la ruta del Worker en Cloudflare.",
           error:
-            "Debes indicar un dominio/subdominio válido (ej. pos.cliente.com) para evitar bloquear toda la zona.",
+            errData.errors?.[0]?.message ??
+            `Cloudflare DELETE HTTP ${delRes.status}`,
         };
       }
 
-      const expression = `(http.host eq "${cleanHost}")`;
-
-      nextRules.push({
-        ref: ruleRef,
-        description: `Taller Gestión — Corte temporal: ${sub.system_name}`.slice(
-          0,
-          120
-        ),
-        expression,
-        action: "redirect",
-        action_parameters: {
-          from_value: {
-            status_code: 302,
-            target_url: {
-              value: getSuspendPageUrl(sub.system_name),
-            },
-            preserve_query_string: false,
-          },
-        },
-        enabled: true,
-      });
+      return {
+        applied: true,
+        provider: "cloudflare",
+        action,
+        ruleId: null,
+        message: `Cloudflare eliminó la ruta de mantenimiento (${sub.enforcement_target || routeIdToDelete}); sitio activo.`,
+      };
     }
 
-    // 3. Guardar ruleset actualizado en Cloudflare
-    const putRes = await fetch(endpoint, {
-      method: "PUT",
-      headers,
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      body: JSON.stringify({
-        name: "default",
-        description: "Reglas de redirección gestionadas por Taller Gestión",
-        rules: nextRules,
-      }),
-    });
+    // Acción: SUSPEND -> Crear ruta de Worker (idempotente)
+    const pattern = sub.enforcement_target
+      ? buildWorkerRoutePattern(sub.enforcement_target)
+      : null;
 
-    const putData = (await putRes.json().catch(() => ({}))) as {
-      success?: boolean;
-      errors?: Array<{ message?: string }>;
-      result?: { rules?: CloudflareRule[] };
-    };
-
-    if (!putRes.ok || !putData.success) {
-      const errMsg =
-        putData.errors?.[0]?.message ?? `Cloudflare PUT HTTP ${putRes.status}`;
+    if (!pattern) {
       return {
         applied: false,
         provider: "cloudflare",
         action,
         ruleId: sub.enforcement_rule_id ?? null,
-        message: "No se pudo aplicar la regla en Cloudflare.",
-        error: errMsg,
+        message: "Dominio inválido para Cloudflare Worker Route.",
+        error:
+          "Debes indicar un dominio válido (ej. evpsculptbodyspa.com o pos.cliente.com).",
       };
     }
 
-    const savedRule =
-      action === "suspend"
-        ? putData.result?.rules?.find((r) => r.ref === ruleRef)
-        : null;
+    // Verificar si ya existe la ruta para evitar duplicados
+    const listRes = await fetch(baseEndpoint, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (listRes.ok) {
+      const listData = (await listRes.json()) as {
+        result?: CloudflareWorkerRoute[];
+      };
+      const existing = (listData.result ?? []).find(
+        (r) => r.pattern === pattern && r.script === workerName
+      );
+      if (existing) {
+        return {
+          applied: true,
+          provider: "cloudflare",
+          action,
+          ruleId: existing.id,
+          message: `Cloudflare Worker "${workerName}" ya estaba activo en ${pattern} (HTTP 503).`,
+        };
+      }
+    }
+
+    const postRes = await fetch(baseEndpoint, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      body: JSON.stringify({
+        pattern,
+        script: workerName,
+      }),
+    });
+
+    const postData = (await postRes.json().catch(() => ({}))) as {
+      success?: boolean;
+      result?: { id?: string };
+      errors?: Array<{ message?: string }>;
+    };
+
+    if (!postRes.ok || !postData.success || !postData.result?.id) {
+      return {
+        applied: false,
+        provider: "cloudflare",
+        action,
+        ruleId: sub.enforcement_rule_id ?? null,
+        message: "No se pudo crear la ruta del Worker en Cloudflare.",
+        error:
+          postData.errors?.[0]?.message ??
+          `Cloudflare POST HTTP ${postRes.status}`,
+      };
+    }
 
     return {
       applied: true,
       provider: "cloudflare",
       action,
-      ruleId: action === "suspend" ? (savedRule?.id ?? ruleRef) : null,
-      message:
-        action === "suspend"
-          ? `Cloudflare activó redirección a /suspendido para ${sub.enforcement_target || "toda la zona"}.`
-          : `Cloudflare eliminó el bloqueo de ${sub.enforcement_target || "la zona"} (servicio en línea).`,
+      ruleId: postData.result.id,
+      message: `Cloudflare Worker "${workerName}" activado en ${pattern} (HTTP 503).`,
     };
   } catch (err) {
     return {

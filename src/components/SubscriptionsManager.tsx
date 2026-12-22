@@ -962,7 +962,7 @@ export function SubscriptionsManager({
                       Solo API de licencia (/api/license/status)
                     </option>
                     <option value="cloudflare">
-                      Cloudflare (Redirección temporal a /suspendido)
+                      Cloudflare Worker (Pantalla 503 sin cambiar URL)
                     </option>
                     <option value="vercel">
                       Vercel (Regla Firewall WAF automática)
