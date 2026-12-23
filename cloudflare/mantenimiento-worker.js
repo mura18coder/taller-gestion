@@ -110,7 +110,7 @@ export default {
     <div class="contact-box">
       <div class="contact-row">
         <span class="contact-label">Correo</span>
-        <a class="contact-link" href="mailto:info@deploycoders.com">info@deploycoders.com</a>
+        <a class="contact-link" href="mailto:deploy.coders@gmail.com">deploy.coders@gmail.com</a>
       </div>
       <div class="contact-row">
         <span class="contact-label">WhatsApp</span>
@@ -119,7 +119,7 @@ export default {
     </div>
     <div class="actions">
       <a class="btn btn-ws" href="https://wa.me/584124811591?text=Hola%2C%20necesito%20informaci%C3%B3n%20para%20reactivar%20mi%20sitio%20web." target="_blank" rel="noopener noreferrer">Contactar por WhatsApp</a>
-      <a class="btn btn-secondary" href="mailto:info@deploycoders.com">Enviar correo</a>
+      <a class="btn btn-secondary" href="mailto:deploy.coders@gmail.com">Enviar correo</a>
     </div>
     <div class="footer">Gestión técnica · DeployCoders</div>
   </div>
