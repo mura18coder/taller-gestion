@@ -46,7 +46,36 @@ export default {
       margin-bottom: 20px;
     }
     h1 { font-size: 24px; font-weight: 700; margin-bottom: 12px; }
-    p { font-size: 15px; color: #94a3b8; line-height: 1.6; margin-bottom: 28px; }
+    p { font-size: 15px; color: #94a3b8; line-height: 1.6; margin-bottom: 24px; }
+    .contact-box {
+      background: #0b1220;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 24px;
+      text-align: left;
+      font-size: 14px;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .contact-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .contact-label { color: #64748b; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+    .contact-link { color: #60a5fa; text-decoration: none; font-weight: 600; }
+    .contact-link:hover { text-decoration: underline; }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+    }
     .btn {
       display: inline-block;
       background: #2563eb;
@@ -54,11 +83,17 @@ export default {
       text-decoration: none;
       font-weight: 600;
       font-size: 14px;
-      padding: 12px 24px;
+      padding: 12px 20px;
       border-radius: 10px;
       transition: background 0.2s;
     }
     .btn:hover { background: #1d4ed8; }
+    .btn-secondary {
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+    }
+    .btn-secondary:hover { background: #334155; }
     .footer { margin-top: 28px; font-size: 12px; color: #475569; }
   </style>
 </head>
@@ -67,8 +102,21 @@ export default {
     <span class="badge">Estado 503 · Temporal</span>
     <h1>Sitio temporalmente suspendido</h1>
     <p>Este sitio web no se encuentra disponible en este momento por mantenimiento o revisión administrativa. Si eres el propietario, contáctanos para reactivarlo.</p>
-    <a class="btn" href="mailto:soporte@tudominio.com">Contactar soporte</a>
-    <div class="footer">Gestión técnica · Stackly</div>
+    <div class="contact-box">
+      <div class="contact-row">
+        <span class="contact-label">Correo</span>
+        <a class="contact-link" href="mailto:info@deploycoders.com">info@deploycoders.com</a>
+      </div>
+      <div class="contact-row">
+        <span class="contact-label">Teléfono</span>
+        <a class="contact-link" href="tel:+584124811591">04124811591</a>
+      </div>
+    </div>
+    <div class="actions">
+      <a class="btn" href="mailto:info@deploycoders.com">Enviar correo</a>
+      <a class="btn btn-secondary" href="tel:+584124811591">Llamar 04124811591</a>
+    </div>
+    <div class="footer">Gestión técnica · DeployCoders</div>
   </div>
 </body>
 </html>`;
