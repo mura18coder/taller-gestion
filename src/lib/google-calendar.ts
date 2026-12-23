@@ -1,4 +1,31 @@
-import { google, type calendar_v3 } from "googleapis";
+/**
+ * Cliente ligero de Google Calendar API v3 usando WebCrypto + fetch.
+ * Compatible con Cloudflare Workers, Vercel y Node.js sin depender de `googleapis`.
+ */
+
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GOOGLE_CALENDAR_API = "https://www.googleapis.com/calendar/v3";
+const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
+const FETCH_TIMEOUT_MS = 10_000;
+
+interface GoogleCalendarEventBody {
+  summary: string;
+  description: string;
+  colorId?: string;
+  start: { dateTime: string; timeZone: string } | { date: string };
+  end: { dateTime: string; timeZone: string } | { date: string };
+  reminders: {
+    useDefault: boolean;
+    overrides: Array<{ method: string; minutes: number }>;
+  };
+  extendedProperties?: { private: Record<string, string> };
+}
+
+interface GoogleCalendarEventResponse {
+  id?: string;
+  htmlLink?: string;
+  error?: { code?: number; message?: string };
+}
 
 export interface CalendarEventInput {
   eventId?: string | null;
@@ -38,6 +65,8 @@ export interface SubscriptionCalendarCustomer {
   phone: string;
 }
 
+let cachedToken: { accessToken: string; expiresAt: number } | null = null;
+
 /**
  * Verifica si hay credenciales de Service Account u OAuth 2.0 configuradas.
  */
@@ -54,17 +83,113 @@ export function isGoogleCalendarConfigured(): boolean {
   return hasServiceAccount || hasOAuth;
 }
 
-function getCalendarClient(): calendar_v3.Calendar {
+function pemToArrayBuffer(pem: string): ArrayBuffer {
+  const normalized = pem
+    .replace(/\\n/g, "\n")
+    .replace(/-----BEGIN [A-Z ]+-----/g, "")
+    .replace(/-----END [A-Z ]+-----/g, "")
+    .replace(/\s+/g, "");
+  const binary = atob(normalized);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function base64UrlEncode(input: string | Uint8Array): string {
+  const bytes =
+    typeof input === "string" ? new TextEncoder().encode(input) : input;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+async function createServiceAccountJwt(
+  email: string,
+  privateKeyPem: string
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = base64UrlEncode(
+    JSON.stringify({
+      iss: email,
+      scope: CALENDAR_SCOPE,
+      aud: GOOGLE_TOKEN_URL,
+      iat: now,
+      exp: now + 3600,
+    })
+  );
+
+  const signingInput = `${header}.${payload}`;
+  const cryptoKey = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(privateKeyPem),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+
+  const signatureBuffer = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    cryptoKey,
+    new TextEncoder().encode(signingInput)
+  );
+
+  const signature = base64UrlEncode(new Uint8Array(signatureBuffer));
+  return `${signingInput}.${signature}`;
+}
+
+async function getAccessToken(): Promise<string> {
+  if (cachedToken && Date.now() < cachedToken.expiresAt - 60_000) {
+    return cachedToken.accessToken;
+  }
+
   const serviceEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const servicePrivateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY;
 
   if (serviceEmail && servicePrivateKey) {
-    const auth = new google.auth.JWT({
-      email: serviceEmail,
-      key: servicePrivateKey.replace(/\\n/g, "\n"),
-      scopes: ["https://www.googleapis.com/auth/calendar"],
+    const assertion = await createServiceAccountJwt(
+      serviceEmail,
+      servicePrivateKey
+    );
+    const body = new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
     });
-    return google.calendar({ version: "v3", auth });
+
+    const res = await fetch(GOOGLE_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+
+    const data = (await res.json()) as {
+      access_token?: string;
+      expires_in?: number;
+      error_description?: string;
+      error?: string;
+    };
+
+    if (!res.ok || !data.access_token) {
+      throw new Error(
+        data.error_description ??
+          data.error ??
+          `Google OAuth token error (${res.status})`
+      );
+    }
+
+    cachedToken = {
+      accessToken: data.access_token,
+      expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
+    };
+    return cachedToken.accessToken;
   }
 
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
@@ -72,9 +197,40 @@ function getCalendarClient(): calendar_v3.Calendar {
   const refreshToken = process.env.GOOGLE_OAUTH_REFRESH_TOKEN;
 
   if (clientId && clientSecret && refreshToken) {
-    const oauth2 = new google.auth.OAuth2(clientId, clientSecret);
-    oauth2.setCredentials({ refresh_token: refreshToken });
-    return google.calendar({ version: "v3", auth: oauth2 });
+    const body = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    });
+
+    const res = await fetch(GOOGLE_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+
+    const data = (await res.json()) as {
+      access_token?: string;
+      expires_in?: number;
+      error_description?: string;
+      error?: string;
+    };
+
+    if (!res.ok || !data.access_token) {
+      throw new Error(
+        data.error_description ??
+          data.error ??
+          `Google OAuth refresh error (${res.status})`
+      );
+    }
+
+    cachedToken = {
+      accessToken: data.access_token,
+      expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
+    };
+    return cachedToken.accessToken;
   }
 
   throw new Error(
@@ -91,7 +247,7 @@ function addDaysToIsoDate(isoDate: string, days: number): string {
 
 function buildEventResource(
   input: CalendarEventInput
-): calendar_v3.Schema$Event {
+): GoogleCalendarEventBody {
   const timeZone =
     input.timeZone ?? process.env.DEFAULT_TIMEZONE ?? "America/Caracas";
 
@@ -131,41 +287,74 @@ export async function upsertCalendarEvent(
     return { ok: false, error: "Google Calendar no configurado." };
   }
 
-  const calendarId = process.env.GOOGLE_CALENDAR_ID ?? "primary";
-  const calendar = getCalendarClient();
+  const calendarId = encodeURIComponent(
+    process.env.GOOGLE_CALENDAR_ID ?? "primary"
+  );
   const requestBody = buildEventResource(input);
 
   try {
+    const accessToken = await getAccessToken();
+
     if (input.eventId) {
-      try {
-        const updated = await calendar.events.patch({
-          calendarId,
-          eventId: input.eventId,
-          requestBody,
-        });
+      const patchRes = await fetch(
+        `${GOOGLE_CALENDAR_API}/calendars/${calendarId}/events/${encodeURIComponent(
+          input.eventId
+        )}`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(requestBody),
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        }
+      );
+
+      if (patchRes.ok) {
+        const updated = (await patchRes.json()) as GoogleCalendarEventResponse;
         return {
           ok: true,
-          eventId: updated.data.id ?? input.eventId,
-          htmlLink: updated.data.htmlLink ?? undefined,
+          eventId: updated.id ?? input.eventId,
+          htmlLink: updated.htmlLink ?? undefined,
         };
-      } catch (patchError: unknown) {
-        const status = (patchError as { code?: number })?.code;
-        if (status !== 404 && status !== 410) {
-          throw patchError;
-        }
-        // Si fue borrado en Google Calendar, continuamos para crear uno nuevo
       }
+
+      if (patchRes.status !== 404 && patchRes.status !== 410) {
+        const errBody = (await patchRes.json().catch(() => ({}))) as GoogleCalendarEventResponse;
+        throw new Error(
+          errBody.error?.message ??
+            `Google Calendar PATCH error (${patchRes.status})`
+        );
+      }
+      // Si fue borrado en Google Calendar (404/410), continuamos para crear uno nuevo
     }
 
-    const created = await calendar.events.insert({
-      calendarId,
-      requestBody,
-    });
+    const insertRes = await fetch(
+      `${GOOGLE_CALENDAR_API}/calendars/${calendarId}/events`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }
+    );
+
+    const created = (await insertRes.json().catch(() => ({}))) as GoogleCalendarEventResponse;
+    if (!insertRes.ok) {
+      throw new Error(
+        created.error?.message ??
+          `Google Calendar INSERT error (${insertRes.status})`
+      );
+    }
 
     return {
       ok: true,
-      eventId: created.data.id ?? undefined,
-      htmlLink: created.data.htmlLink ?? undefined,
+      eventId: created.id ?? undefined,
+      htmlLink: created.htmlLink ?? undefined,
     };
   } catch (err) {
     return {
@@ -188,17 +377,34 @@ export async function deleteCalendarEvent(
     return { ok: true };
   }
 
-  const calendarId = process.env.GOOGLE_CALENDAR_ID ?? "primary";
-  const calendar = getCalendarClient();
+  const calendarId = encodeURIComponent(
+    process.env.GOOGLE_CALENDAR_ID ?? "primary"
+  );
 
   try {
-    await calendar.events.delete({ calendarId, eventId });
-    return { ok: true };
-  } catch (err: unknown) {
-    const status = (err as { code?: number })?.code;
-    if (status === 404 || status === 410) {
+    const accessToken = await getAccessToken();
+    const res = await fetch(
+      `${GOOGLE_CALENDAR_API}/calendars/${calendarId}/events/${encodeURIComponent(
+        eventId
+      )}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }
+    );
+
+    if (res.ok || res.status === 404 || res.status === 410) {
       return { ok: true };
     }
+
+    const errBody = (await res.json().catch(() => ({}))) as GoogleCalendarEventResponse;
+    return {
+      ok: false,
+      error:
+        errBody.error?.message ?? `Google Calendar DELETE error (${res.status})`,
+    };
+  } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Error eliminando evento",
@@ -290,8 +496,11 @@ export async function syncSubscriptionCalendarEvents(
 
   return {
     reminderEventId:
-      reminderRes.eventId ?? subscription.google_calendar_reminder_event_id ?? null,
-    dueEventId: dueRes.eventId ?? subscription.google_calendar_due_event_id ?? null,
+      reminderRes.eventId ??
+      subscription.google_calendar_reminder_event_id ??
+      null,
+    dueEventId:
+      dueRes.eventId ?? subscription.google_calendar_due_event_id ?? null,
     errors,
   };
 }
