@@ -386,6 +386,58 @@ export function SubscriptionsManager({
     }
   }
 
+  async function handleImportVercel() {
+    setBusyId("import-vercel");
+    setBanner(null);
+
+    try {
+      const res = await fetch("/api/vercel/import", { method: "POST" });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        importedCount?: number;
+        skippedCount?: number;
+        totalProjects?: number;
+        importedSubscriptions?: SoftwareSubscription[];
+        errors?: string[];
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        throw new Error(
+          json.error ?? "No se pudieron importar los proyectos de Vercel."
+        );
+      }
+
+      if (json.importedSubscriptions && json.importedSubscriptions.length > 0) {
+        setSubscriptions((prev) => [...json.importedSubscriptions!, ...prev]);
+      }
+
+      const importedCount = json.importedCount ?? 0;
+      const skippedCount = json.skippedCount ?? 0;
+      const extraErrors =
+        json.errors && json.errors.length > 0
+          ? ` Errores: ${json.errors.join("; ")}`
+          : "";
+
+      setBanner({
+        type: "info",
+        text:
+          json.message ??
+          `Vercel sincronizado: ${importedCount} proyecto(s) importado(s), ${skippedCount} ya existente(s).${extraErrors}`,
+      });
+      router.refresh();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error ? err.message : "Error importando desde Vercel.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <section className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -402,16 +454,26 @@ export function SubscriptionsManager({
           </p>
         </div>
 
-        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
           <button
             type="button"
             onClick={handleImportCloudflare}
-            disabled={busyId === "import-cf"}
+            disabled={busyId === "import-cf" || busyId === "import-vercel"}
             className="w-full rounded-xl border border-orange-300 bg-orange-50 px-4 py-2.5 text-sm font-semibold text-orange-800 shadow-xs transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
             {busyId === "import-cf"
               ? "Importando de Cloudflare..."
               : "Importar de Cloudflare"}
+          </button>
+          <button
+            type="button"
+            onClick={handleImportVercel}
+            disabled={busyId === "import-vercel" || busyId === "import-cf"}
+            className="w-full rounded-xl border border-slate-300 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            {busyId === "import-vercel"
+              ? "Importando de Vercel..."
+              : "Importar de Vercel"}
           </button>
           <button
             type="button"
