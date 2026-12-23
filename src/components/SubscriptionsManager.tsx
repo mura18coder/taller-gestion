@@ -334,6 +334,58 @@ export function SubscriptionsManager({
     }
   }
 
+  async function handleImportCloudflare() {
+    setBusyId("import-cf");
+    setBanner(null);
+
+    try {
+      const res = await fetch("/api/cloudflare/import", { method: "POST" });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        importedCount?: number;
+        skippedCount?: number;
+        totalZones?: number;
+        importedSubscriptions?: SoftwareSubscription[];
+        errors?: string[];
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        throw new Error(json.error ?? "No se pudieron importar los dominios de Cloudflare.");
+      }
+
+      if (json.importedSubscriptions && json.importedSubscriptions.length > 0) {
+        setSubscriptions((prev) => [...json.importedSubscriptions!, ...prev]);
+      }
+
+      const importedCount = json.importedCount ?? 0;
+      const skippedCount = json.skippedCount ?? 0;
+      const extraErrors =
+        json.errors && json.errors.length > 0
+          ? ` Errores: ${json.errors.join("; ")}`
+          : "";
+
+      setBanner({
+        type: "info",
+        text:
+          json.message ??
+          `Cloudflare sincronizado: ${importedCount} dominio(s) importado(s), ${skippedCount} ya existente(s).${extraErrors}`,
+      });
+      router.refresh();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Error importando desde Cloudflare.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <section className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -350,14 +402,26 @@ export function SubscriptionsManager({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          disabled={customers.length === 0}
-          className="w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-        >
-          + Nueva Suscripción
-        </button>
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <button
+            type="button"
+            onClick={handleImportCloudflare}
+            disabled={busyId === "import-cf"}
+            className="w-full rounded-xl border border-orange-300 bg-orange-50 px-4 py-2.5 text-sm font-semibold text-orange-800 shadow-xs transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            {busyId === "import-cf"
+              ? "Importando de Cloudflare..."
+              : "Importar de Cloudflare"}
+          </button>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            disabled={customers.length === 0}
+            className="w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            + Nueva Suscripción
+          </button>
+        </div>
       </div>
 
       {customers.length === 0 && (
